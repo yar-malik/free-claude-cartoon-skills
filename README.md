@@ -8,17 +8,21 @@ and the finished video. From the YouTube channel **Master Claude & Make Money**.
 | Skill | What it makes | Video |
 | --- | --- | --- |
 | [roblox-style-cartoon-short](skills/roblox-style-cartoon-short/SKILL.md) | A blocky noob-vs-pro cartoon Short, 1080x1920, with voices and captions | [Watch](https://youtu.be/AnbscnpNpAY) |
+| [in-this-town-roblox-short](skills/in-this-town-roblox-short/SKILL.md) | An "In this town..." story Short in a blocky look, from ONE rule: fast narrator, character voices, twist, captions | [Free page + prompts](https://claudecodexmastery.space/free/in-this-town/) |
 
-Every skill comes with a real example Claude made with it, in [examples/](examples/). This one is
-[Attempt #100](examples/attempt-100/short.mp4).
+Every skill comes with a real example Claude made with it, in [examples/](examples/). For example [Attempt #100](examples/attempt-100/short.mp4)
+and [Never trust perfect hair](examples/never-trust-perfect-hair/short.mp4) ("In this town, your hair changes colour to show how you
+really feel").
 
 ## How to use it (Claude Code)
 
 1. Download this folder (green **Code** button → **Download ZIP**) and unzip it.
-2. Make an empty folder for your cartoon, and copy `skills/roblox-style-cartoon-short` into it as
-   `.claude/skills/roblox-style-cartoon-short`.
+2. Make an empty folder for your cartoon, and copy the skill you want (for example `skills/roblox-style-cartoon-short`)
+   into it as `.claude/skills/<skill-name>`.
 3. Open a terminal in that folder, type `claude`, and ask:
    *"Make me a Roblox-style cartoon Short: a noob tries to cross a lava obby for the 100th time, with a funny twist."*
+   or, with the In This Town skill: *"Make me an In This Town Short. The rule: In this town, your hair changes colour to show
+   how you really feel."*
 
 Claude writes the plan, makes the voices and the picture, builds `short.mp4`, then checks its own frames and fixes them.
 

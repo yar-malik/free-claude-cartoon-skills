@@ -1,0 +1,725 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>In this town: hair</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 1080px; height: 1920px; overflow: hidden; background: #000; }
+  #c { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; }
+  #vig { position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at 50% 42%, rgba(0,0,0,0) 38%, rgba(20,0,30,0.85) 100%); }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  #cap { position: absolute; left: 90px; right: 90px; top: 1250px; text-align: center;
+    font-family: "Arial Black", "Arial Rounded MT Bold", Arial, sans-serif; font-weight: 900;
+    font-size: 104px; line-height: 1.08; color: #fff; text-transform: uppercase; letter-spacing: 1px;
+    -webkit-text-stroke: 22px #000; paint-order: stroke fill;
+    text-shadow: 0 10px 0 rgba(0,0,0,0.55); transform-origin: 50% 50%; }
+  #cap span { -webkit-text-stroke: 22px #000; paint-order: stroke fill; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div id="vig"></div>
+<div id="flash"></div>
+<div id="cap"></div>
+<script src="three.min.js"></script>
+<script src="timeline.js"></script>
+<script>
+// ======================================================================
+//  Deterministic scene: window.render(t) draws the whole frame for time t
+// ======================================================================
+const W = 1080, H = 1920
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true })
+renderer.setPixelRatio(1)
+renderer.setSize(W, H, false)
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(40, W / H, 0.1, 600)
+
+// ---------- helpers
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+const lerp = (a, b, k) => a + (b - a) * k
+const ease = (x) => { x = clamp(x); return x * x * (3 - 2 * x) }
+const easeOut = (x) => 1 - Math.pow(1 - clamp(x), 3)
+const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s) }
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z)
+const mats = {}
+function mat(color, o = {}) {
+  const key = color + JSON.stringify(o)
+  return mats[key] ??= new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...o })
+}
+function box(w, h, d, m, x = 0, y = 0, z = 0, parent, shadow = true) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof m === 'string' || typeof m === 'number' ? mat(m) : m)
+  mesh.position.set(x, y, z)
+  mesh.castShadow = shadow; mesh.receiveShadow = true
+  ;(parent || scene).add(mesh)
+  return mesh
+}
+function textTex(text, bg, fg, w = 512, h = 128, font = 'bold 84px Arial Black, Arial') {
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  const g = c.getContext('2d')
+  g.fillStyle = bg; g.fillRect(0, 0, w, h)
+  g.fillStyle = fg; g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'
+  g.fillText(text, w / 2, h / 2 + 4)
+  return new THREE.CanvasTexture(c)
+}
+
+// ---------- timeline helpers
+const TL = window.TL
+const C = (l, k = 0) => TL.lines[l].chunks[k].start
+const LS = (l) => TL.lines[l].start
+const LE = (l) => TL.lines[l].end
+const speaking = (who, t) => TL.lines.some((l) => l.who === who && t >= l.start && t <= l.end)
+
+// ---------- sky, light
+{
+  const c = document.createElement('canvas'); c.width = 4; c.height = 512
+  const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 512)
+  gr.addColorStop(0, '#3d8fe8'); gr.addColorStop(0.55, '#8cc7f5'); gr.addColorStop(1, '#ffe0b8')
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 512)
+  const tx = new THREE.CanvasTexture(c)
+  scene.background = tx
+}
+scene.fog = new THREE.Fog('#f6dcc0', 90, 260)
+scene.add(new THREE.HemisphereLight('#dff0ff', '#8a7a5a', 0.95))
+const sun = new THREE.DirectionalLight('#ffe8c4', 0.85)
+sun.position.set(30, 45, 35)
+sun.target.position.set(0, 0, -5)
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 35, bottom: -35, near: 1, far: 150 })
+sun.shadow.bias = -0.0008
+scene.add(sun, sun.target)
+
+// ---------- the town
+box(600, 1, 600, '#7fc35a', 0, -0.5, 0, scene, false)                      // grass
+box(400, 0.12, 10, '#55585e', 0, 0.06, 4, scene, false)                   // road (z -1..9)
+for (let x = -150; x < 150; x += 6) box(2.6, 0.02, 0.35, '#f4f1e6', x, 0.13, 4, scene, false)
+box(400, 0.2, 9.4, '#cfc8bb', 0, 0.1, -5.7, scene, false)                 // plaza / sidewalk
+box(400, 0.25, 0.4, '#a9a297', 0, 0.13, -1.0, scene, false)               // curb
+box(400, 0.2, 4, '#cfc8bb', 0, 0.1, 11, scene, false)                     // far sidewalk
+for (let x = -40; x <= 40; x += 2.4) box(0.05, 0.03, 9.4, '#bdb5a7', x, 0.21, -5.7, scene, false) // paving lines
+
+function pyramidRoof(cx, y, cz, w, d, h, color) {
+  const g = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1); g.rotateY(Math.PI / 4)
+  const m = new THREE.Mesh(g, mat(color)); m.scale.set(w * 1.08, h, d * 1.08); m.position.set(cx, y + h / 2, cz)
+  m.castShadow = true; scene.add(m)
+}
+function windowGrid(cx, front, y0, cols, rows, sx, sy, facing = 1) {
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const x = cx + (i - (cols - 1) / 2) * sx, y = y0 + j * sy
+    box(1.6, 1.6, 0.2, '#ffffff', x, y, front + 0.05 * facing, scene, false)
+    box(1.3, 1.3, 0.22, '#7ab8e6', x, y, front + 0.08 * facing, scene, false)
+  }
+}
+function house(cx, cz, w, d, h, wall, roof, facing = 1) {
+  box(w, h, d, wall, cx, h / 2, cz)
+  pyramidRoof(cx, h, cz, w, d, 4, roof)
+  const front = cz + facing * d / 2
+  box(1.8, 3.4, 0.2, '#8a5a3a', cx, 1.7, front + 0.08 * facing, scene, false)
+  windowGrid(cx, front, 2.6, 2, 2, w * 0.55, 3.2, facing)
+}
+// north side (behind the characters), fronts at z = -10
+house(-24, -15, 9, 10, 8, '#f3d36b', '#c9473e')
+house(6, -15, 9, 10, 8, '#7fb6e8', '#4a5a8a')
+house(40, -15, 9, 10, 8, '#9bd28a', '#8a4a3e')
+house(-38, -15, 10, 10, 9, '#e8a0a0', '#5a4a6a')
+// bakery
+{
+  const cx = -8, front = -10
+  box(12, 8, 10, '#f7b6c8', cx, 4, -15)
+  box(12.6, 0.8, 10.6, '#ffffff', cx, 8.2, -15)
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(8, 1.6, 0.3), [mat('#7a4a2a'), mat('#7a4a2a'), mat('#7a4a2a'), mat('#7a4a2a'),
+    new THREE.MeshStandardMaterial({ map: textTex('BAKERY', '#7a4a2a', '#fff3d6'), roughness: 0.8 }), mat('#7a4a2a')])
+  sign.position.set(cx, 6.9, front + 0.2); scene.add(sign)
+  for (let i = 0; i < 8; i++) { // striped awning
+    const a = box(1.5, 0.25, 2.2, i % 2 ? '#ffffff' : '#e5486e', cx - 5.25 + i * 1.5, 5.55, front + 1.0)
+    a.rotation.x = 0.35
+  }
+  // smashed window (canvas texture with a hole + cracks)
+  const c = document.createElement('canvas'); c.width = 512; c.height = 320
+  const g = c.getContext('2d')
+  g.fillStyle = '#9fd3f0'; g.fillRect(0, 0, 512, 320)
+  g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.moveTo(30, 0); g.lineTo(110, 0); g.lineTo(20, 320); g.lineTo(-60, 320); g.fill()
+  g.fillStyle = '#2a1e2e'; g.beginPath()
+  const cxh = 250, cyh = 170
+  for (let i = 0; i < 18; i++) { const a = i / 18 * Math.PI * 2, r = (i % 2 ? 70 : 125) + hash(i) * 25; g.lineTo(cxh + Math.cos(a) * r * 1.2, cyh + Math.sin(a) * r * 0.9) }
+  g.fill()
+  g.strokeStyle = '#ffffff'; g.lineWidth = 5
+  for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2 + 0.2; g.beginPath(); g.moveTo(cxh + Math.cos(a) * 110, cyh + Math.sin(a) * 85); g.lineTo(cxh + Math.cos(a) * 400, cyh + Math.sin(a) * 300); g.stroke() }
+  const wt = new THREE.CanvasTexture(c)
+  box(7.2, 4.2, 0.3, '#ffffff', cx - 1.6, 3.0, front + 0.05, scene, false)
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 3.6), new THREE.MeshStandardMaterial({ map: wt, roughness: 0.4 }))
+  win.position.set(cx - 1.6, 3.0, front + 0.22); scene.add(win)
+  box(2, 4, 0.2, '#7a4a2a', cx + 4.2, 2, front + 0.1, scene, false)  // door
+  box(0.25, 0.25, 0.3, '#ffd34a', cx + 3.6, 2, front + 0.25, scene, false)
+  // glass shards on the ground
+  for (let i = 0; i < 16; i++) {
+    const s = box(0.35 + hash(i) * 0.4, 0.06, 0.2 + hash(i + 9) * 0.3, mat('#bfe6ff', { roughness: 0.2, metalness: 0.2 }),
+      cx - 4.5 + hash(i + 3) * 6, 0.24, front + 0.6 + hash(i + 5) * 2.2, scene, false)
+    s.rotation.y = hash(i + 7) * 3
+  }
+  // a stray brick (the evidence)
+  box(0.9, 0.45, 0.45, '#b4462e', cx - 0.4, 0.43, front + 2.6)
+}
+// school (shot 2 backdrop)
+{
+  const cx = 22
+  box(18, 10, 10, '#c4583f', cx, 5, -15)
+  box(18.6, 0.8, 10.6, '#efe7d8', cx, 10.2, -15)
+  box(5, 3, 1, '#efe7d8', cx, 11.5, -10.5)
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1), new THREE.MeshStandardMaterial({ map: textTex('SCHOOL', '#efe7d8', '#5a2a1e'), roughness: 0.8 }))
+  sign.position.set(cx, 11.5, -9.95); scene.add(sign)
+  windowGrid(cx, -10, 3, 4, 2, 4, 4)
+  box(3, 4, 0.2, '#6a3a2a', cx, 2, -9.85, scene, false)
+  box(0.25, 14, 0.25, '#dddddd', cx + 11, 7, -8)
+  box(3, 1.8, 0.1, '#3fb5a5', cx + 12.6, 13, -8)
+}
+// south side (for reverse angles), fronts at z = +14 facing -z
+house(-20, 19, 9, 10, 8, '#bfa6e6', '#4a4a6a', -1)
+house(-4, 19, 9, 10, 8, '#f2c49a', '#a14a3a', -1)
+house(12, 19, 9, 10, 8, '#a6e0d8', '#3e6a8a', -1)
+house(28, 19, 9, 10, 8, '#f3e38b', '#7a3e5a', -1)
+// trees, lamps, bench
+function tree(x, z, s = 1) {
+  box(0.8 * s, 3 * s, 0.8 * s, '#7a5232', x, 1.5 * s, z)
+  box(3.6 * s, 2.4 * s, 3.6 * s, '#4f9e3c', x, 3.9 * s, z)
+  box(2.4 * s, 1.6 * s, 2.4 * s, '#5db548', x, 5.7 * s, z)
+}
+;[[-18.5, -9], [1.5, -9], [12, -9], [31, -9], [-31, -9], [-12, 13.5], [4, 13.5], [20, 13.5], [-50, -12], [55, -12]].forEach(([x, z]) => tree(x, z))
+for (let i = 0; i < 26; i++) tree(-130 + i * 10 + hash(i) * 4, -55 - hash(i + 4) * 30, 1.6 + hash(i + 2))
+for (let i = 0; i < 10; i++) box(40, 8 + hash(i) * 14, 20, '#8fbf6a', -180 + i * 40, 2, -140, scene, false) // far hills
+function lamp(x, z) { box(0.3, 7, 0.3, '#33363c', x, 3.5, z); box(1.2, 0.5, 0.8, '#33363c', x, 7.1, z); box(0.8, 0.2, 0.6, '#fff1b0', x, 6.8, z, scene, false) }
+lamp(-20, -1.6); lamp(10, -1.6); lamp(30, -1.6)
+box(4, 0.3, 1.2, '#9a6a3e', 12, 1.2, -8); box(4, 1.2, 0.2, '#9a6a3e', 12, 1.9, -8.6); box(0.3, 1.1, 1, '#33363c', 10.4, 0.55, -8); box(0.3, 1.1, 1, '#33363c', 13.6, 0.55, -8)
+// clouds
+for (let i = 0; i < 14; i++) {
+  const a = (i / 14) * Math.PI * 2, r = 150 + hash(i) * 40
+  const x = Math.cos(a) * r, z = Math.sin(a) * r, y = 48 + hash(i + 1) * 30
+  const m = mat('#ffffff', { emissive: '#ffffff', emissiveIntensity: 0.45 })
+  box(26 + hash(i + 2) * 12, 6, 12, m, x, y, z, scene, false)
+  box(14, 5, 10, m, x + 6, y + 4, z, scene, false)
+  box(12, 4, 9, m, x - 9, y + 2, z + 1, scene, false)
+}
+
+// ---------- characters
+const HAIR = { yellow: '#ffd21f', blue: '#2f7bff', red: '#ff2a2a', purple: '#a34bff', pink: '#ff6fc8', green: '#2ee84a' }
+const MOOD = { yellow: 'happy', blue: 'sad', red: 'angry', purple: 'scared', pink: 'love', green: 'shocked' }
+const EXPR = {
+  happy: { brow: 0, browY: 0.04, eyeH: 1, smile: 1, open: 0 },
+  sad: { brow: -0.4, browY: 0.02, eyeH: 0.85, smile: -1, open: 0 },
+  angry: { brow: 0.5, browY: -0.06, eyeH: 0.85, smile: -0.7, open: 0 },
+  scared: { brow: -0.35, browY: 0.12, eyeH: 1.35, smile: -0.4, open: 0.35 },
+  shocked: { brow: -0.25, browY: 0.16, eyeH: 1.45, smile: 0, open: 0.9 },
+  smug: { brow: 0.2, browY: 0, eyeH: 0.6, smile: 0.8, open: 0 },
+  love: { brow: -0.15, browY: 0.06, eyeH: 1.1, smile: 1, open: 0, blush: 1 },
+  determined: { brow: 0.4, browY: -0.04, eyeH: 0.9, smile: 0.3, open: 0 },
+}
+
+function makeChar(name, o) {
+  const root = new THREE.Group(); scene.add(root)
+  const body = new THREE.Group(); root.add(body)
+  const c = { name, root, body, o }
+  const shoe = '#2a2a2e'
+  c.legs = [-0.5, 0.5].map((x) => {
+    const p = new THREE.Group(); p.position.set(x, 2, 0); body.add(p)
+    box(0.98, 1.7, 1, o.pants, 0, -0.85, 0, p); box(1.0, 0.32, 1.06, shoe, 0, -1.84, 0.02, p)
+    return p
+  })
+  c.torso = box(2, 2, 1, o.shirt, 0, 3, 0, body)
+  c.arms = [-1.5, 1.5].map((x) => {
+    const p = new THREE.Group(); p.position.set(x, 3.9, 0); body.add(p)
+    box(0.96, 1.4, 0.96, o.shirt, 0, -0.65, 0, p); box(0.9, 0.62, 0.9, o.skin, 0, -1.65, 0, p)
+    const a = new THREE.Object3D(); a.position.set(0, -2.05, 0); p.add(a); p.userData.hand = a
+    return p
+  })
+  c.neck = new THREE.Group(); c.neck.position.set(0, 4.02, 0); body.add(c.neck)
+  c.head = box(1.5, 1.5, 1.5, o.skin, 0, 0.75, 0, c.neck)
+  // face
+  const f = new THREE.Group(); f.position.set(0, 0.75, 0.76); c.neck.add(f); c.face = f
+  const black = mat('#1b1418'), white = mat('#ffffff', { emissive: '#ffffff', emissiveIntensity: 0.3 })
+  c.eyes = [-0.33, 0.33].map((x) => {
+    const e = new THREE.Group(); e.position.set(x, 0.08, 0); f.add(e)
+    box(0.24, 0.34, 0.04, black, 0, 0, 0, e, false); box(0.08, 0.09, 0.02, white, 0.05, 0.08, 0.025, e, false)
+    return e
+  })
+  c.brows = [-0.33, 0.33].map((x) => box(0.42, 0.1, 0.04, o.brow || '#3a2418', x, 0.42, 0.01, f, false))
+  const mouthM = mat('#4a1220')
+  c.mouth = box(0.46, 0.09, 0.04, mouthM, 0, -0.33, 0, f, false)
+  c.corners = [-0.28, 0.28].map((x) => box(0.14, 0.09, 0.04, mouthM, x, -0.28, 0, f, false))
+  c.cheeks = [-0.5, 0.5].map((x) => { const m = box(0.3, 0.16, 0.03, mat('#ff7aa8', { emissive: '#ff4a8a', emissiveIntensity: 0.3 }), x, -0.14, 0, f, false); m.visible = false; return m })
+  // hair (colour driven by the rule)
+  c.hairMat = new THREE.MeshStandardMaterial({ color: '#ffd21f', roughness: 0.55, emissive: '#000000' })
+  c.hair = new THREE.Group(); c.hair.position.set(0, 0.75, 0); c.neck.add(c.hair)
+  const hb = (w, h, d, x, y, z, rz = 0) => { const m = box(w, h, d, c.hairMat, x, y, z, c.hair); m.rotation.z = rz; return m }
+  hb(1.68, 0.44, 1.68, 0, 0.9, 0)
+  hb(1.68, 1.15, 0.3, 0, 0.3, -0.72)
+  hb(0.24, 0.75, 1.55, -0.8, 0.45, -0.05); hb(0.24, 0.75, 1.55, 0.8, 0.45, -0.05)
+  if (o.style === 'hero') {
+    hb(0.58, 0.36, 0.3, -0.52, 0.6, 0.72, 0.15); hb(0.58, 0.42, 0.3, 0.02, 0.62, 0.72, -0.05); hb(0.5, 0.3, 0.3, 0.52, 0.64, 0.72, -0.2)
+    hb(0.6, 1.1, 0.55, 0, 0.35, -1.05); hb(0.45, 0.45, 0.45, 0, -0.35, -1.12) // ponytail
+  } else if (o.style === 'spiky') {
+    hb(0.6, 0.3, 0.3, -0.5, 0.65, 0.72, 0.2); hb(0.6, 0.3, 0.3, 0.1, 0.66, 0.72, -0.1); hb(0.5, 0.3, 0.3, 0.55, 0.62, 0.72)
+    hb(0.4, 0.5, 0.4, -0.4, 1.25, 0.2, 0.4); hb(0.4, 0.6, 0.4, 0.15, 1.3, -0.1, -0.3); hb(0.35, 0.45, 0.35, 0.5, 1.2, 0.3, -0.6)
+  } else if (o.style === 'flat') {
+    hb(1.72, 0.3, 1.72, 0, 1.18, 0); hb(1.68, 0.25, 0.3, 0, 0.68, 0.72)
+  } else if (o.style === 'buzz') {
+    hb(1.68, 0.2, 0.3, 0, 0.68, 0.72); hb(0.35, 0.35, 0.35, -0.5, 1.25, 0.3, 0.3); hb(0.35, 0.4, 0.35, 0, 1.28, 0, -0.2); hb(0.35, 0.35, 0.35, 0.5, 1.25, -0.3, 0.4)
+  } else {
+    hb(1.68, 0.3, 0.3, 0, 0.66, 0.72)
+  }
+  // props
+  if (o.style === 'hero') { // red backpack + straps
+    box(1.6, 1.7, 0.7, '#d8342c', 0, 3.1, -0.85, body); box(1.1, 0.7, 0.25, '#b02822', 0, 2.75, -1.3, body)
+    box(0.28, 1.9, 0.06, '#d8342c', -0.55, 3.0, 0.53, body, false); box(0.28, 1.9, 0.06, '#d8342c', 0.55, 3.0, 0.53, body, false)
+  }
+  if (o.glasses) { // big square glasses
+    const gm = mat('#111111')
+    for (const x of [-0.33, 0.33]) {
+      box(0.56, 0.07, 0.05, gm, x, 0.36, 0.04, f, false); box(0.56, 0.07, 0.05, gm, x, -0.2, 0.04, f, false)
+      box(0.07, 0.6, 0.05, gm, x - 0.25, 0.08, 0.04, f, false); box(0.07, 0.6, 0.05, gm, x + 0.25, 0.08, 0.04, f, false)
+    }
+    box(0.18, 0.06, 0.05, gm, 0, 0.16, 0.04, f, false)
+  }
+  if (o.apron) { box(1.7, 2.6, 0.08, '#ffffff', 0, 2.6, 0.53, body); box(0.9, 0.6, 0.06, '#f0f0f0', 0, 2.3, 0.6, body) }
+  if (o.pin) { // rolling pin in right hand
+    const g = new THREE.Group(); c.arms[1].userData.hand.add(g)
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.2, 10), mat('#d9a46a')); cyl.castShadow = true
+    cyl.rotation.x = Math.PI / 2; cyl.position.z = 0.5; g.add(cyl)
+    const h1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.8, 8), mat('#a8743e')); h1.rotation.x = Math.PI / 2; h1.position.z = 2.0; g.add(h1)
+  }
+  if (o.sash) {
+    const s = box(0.5, 2.9, 0.08, '#d22c3c', 0, 3.0, 0.53, body); s.rotation.z = 0.68
+    box(0.55, 0.55, 0.1, mat('#ffcc33', { metalness: 0.7, roughness: 0.3, emissive: '#7a5a00', emissiveIntensity: 0.4 }), 0.25, 2.85, 0.62, body)
+    box(0.25, 0.85, 0.06, '#ffffff', 0, 3.6, 0.52, body); box(0.18, 0.7, 0.07, '#b01e2e', 0, 3.45, 0.56, body) // shirt + tie
+  }
+  return c
+}
+const hero = makeChar('me', { skin: '#d9a57a', shirt: '#22b3a6', pants: '#2c3e66', style: 'hero', brow: '#4a2a18' })
+const benny = makeChar('benny', { skin: '#f3d2b8', shirt: '#ff8c2a', pants: '#4a4a52', style: 'spiky', glasses: true })
+const baker = makeChar('baker', { skin: '#c88a62', shirt: '#7a4a2e', pants: '#3a3a3a', style: 'flat', apron: true, pin: true })
+const mayor = makeChar('mayor', { skin: '#efc4a0', shirt: '#22305a', pants: '#1a2444', style: 'buzz', sash: true })
+const folkA = makeChar('A', { skin: '#8d5a3c', shirt: '#4fbf5a', pants: '#3a5a8a', style: 'flat' })
+const folkB = makeChar('B', { skin: '#f0c8a8', shirt: '#9a6ad8', pants: '#5a4a3a', style: 'buzz' })
+const folkC = makeChar('C', { skin: '#b87a52', shirt: '#f0e04a', pants: '#2a2a2a', style: 'spiky' })
+const CHARS = [hero, benny, baker, mayor, folkA, folkB, folkC]
+folkB.root.scale.setScalar(0.94); folkC.root.scale.setScalar(1.04); baker.body.scale.set(1.12, 1.06, 1.12)
+
+// the golden wig (a separate object: on the mayor's head, then in my hand)
+const wig = new THREE.Group(); scene.add(wig)
+{
+  const gold = new THREE.MeshStandardMaterial({ color: '#ffa812', metalness: 0.25, roughness: 0.3, emissive: '#7a4200', emissiveIntensity: 0.4 })
+  const wb = (w, h, d, x, y, z, rx = 0) => { const m = box(w, h, d, gold, x, y, z, wig); m.rotation.x = rx; m.castShadow = false }
+  wb(1.8, 0.55, 1.8, 0, 0.0, 0)
+  wb(1.8, 0.9, 0.95, 0, 0.45, 0.45, -0.25)  // the big front roll
+  wb(1.6, 0.5, 0.6, 0, 0.9, 0.75, -0.4)
+  wb(1.8, 1.3, 0.34, 0, -0.45, -0.78)
+  wb(0.26, 0.9, 1.6, -0.83, -0.25, 0); wb(0.26, 0.9, 1.6, 0.83, -0.25, 0)
+}
+// sparkles around the wig
+const sparkles = []
+for (let i = 0; i < 10; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.02), new THREE.MeshBasicMaterial({ color: '#fffbe0' }))
+  scene.add(m); sparkles.push(m)
+}
+// soup bowl (with a little face, because Benny is scared of soup)
+const bowl = new THREE.Group(); scene.add(bowl)
+{
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.55, 0.6, 16), mat('#ffffff')); b.castShadow = true; bowl.add(b)
+  const s = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.04, 16), mat('#f08a24')); s.position.y = 0.29; bowl.add(s)
+  box(0.12, 0.03, 0.12, '#1b1418', -0.22, 0.32, 0.1, bowl, false); box(0.12, 0.03, 0.12, '#1b1418', 0.22, 0.32, 0.1, bowl, false)
+  box(0.36, 0.03, 0.08, '#1b1418', 0, 0.32, 0.38, bowl, false)
+}
+// hair-change burst particles
+const burst = []
+for (let i = 0; i < 48; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#fff' })); scene.add(m); burst.push(m) }
+
+// ---------- hair keyframes: the rule on screen
+const HK = {}
+function hairKeys() {
+  const k = (name, ...pairs) => (HK[name] = pairs)
+  k('me', [0, 'yellow'], [C(0, 1), 'blue'], [C(0, 1) + 0.42, 'red'], [C(0, 2), 'purple'], [C(0, 3), 'yellow'],
+    [C(6, 2) + 0.1, 'red'], [C(14, 1) + 0.3, 'pink'], [C(15, 4), 'pink'])
+  k('benny', [0, 'purple'], [C(2, 2), 'purple'], [C(13, 1), 'red'], [C(14, 0) + 0.5, 'yellow'])
+  k('baker', [0, 'red'], [C(13, 1), 'red'])
+  k('mayor', [0, 'green'], [C(11, 2), 'green'])
+  k('A', [0, 'yellow'], [C(1, 0), 'yellow'], [C(13, 1), 'red'])
+  k('B', [0, 'blue'], [C(1, 1), 'blue'], [C(13, 1), 'red'])
+  k('C', [0, 'red'], [C(1, 2), 'red'], [C(1, 3), 'red'], [C(13, 1), 'red'])
+}
+hairKeys()
+function hairAt(name, t) {
+  const ks = HK[name]; let i = 0
+  while (i + 1 < ks.length && ks[i + 1][0] <= t) i++
+  const [kt, col] = ks[i], prev = i > 0 ? ks[i - 1][1] : col
+  const tau = t - kt
+  const c = new THREE.Color(HAIR[prev]).lerp(new THREE.Color(HAIR[col]), clamp(tau / 0.1))
+  const pop = i > 0 || kt === 0 ? 0.32 * Math.exp(-tau * 9) * (tau >= 0 ? 1 : 0) : 0
+  return { color: c, name: col, tau, pop, idx: i }
+}
+
+// ---------- per-frame character state
+function resetChar(c) {
+  c.root.visible = true
+  c.root.position.set(0, 0, 0); c.root.rotation.set(0, 0, 0)
+  c.body.position.set(0, 0, 0); c.body.rotation.set(0, 0, 0)
+  c.neck.rotation.set(0, 0, 0)
+  c.legs.forEach((l) => l.rotation.set(0, 0, 0))
+  c.arms.forEach((a) => a.rotation.set(0, 0, 0))
+  c.st = { expr: null, talk: false, wink: false, walk: 0, phase: 0, idle: true }
+}
+function place(c, x, z, ry = 0) { c.root.position.set(x, 0, z); c.root.rotation.y = ry }
+function walk(c, phase, amt = 1) {
+  const s = Math.sin(phase) * 0.7 * amt
+  c.legs[0].rotation.x = s; c.legs[1].rotation.x = -s
+  c.arms[0].rotation.x = -s * 0.9; c.arms[1].rotation.x = s * 0.9
+  c.body.position.y = Math.abs(Math.cos(phase)) * 0.18 * amt
+  c.st.idle = false
+}
+function applyChar(c, t) {
+  const h = hairAt(c.name, t)
+  c.hairMat.color.copy(h.color)
+  c.hairMat.emissive.copy(h.color).multiplyScalar(0.28 + h.pop * 0.8)
+  c.hair.scale.setScalar(1 + h.pop)
+  c.hairInfo = h
+  // idle motion
+  const ph = hash(c.name.length * 7.3 + c.name.charCodeAt(0))
+  if (c.st.idle) {
+    c.arms[0].rotation.z += -0.05 - 0.04 * Math.sin(t * 2.1 + ph * 6)
+    c.arms[1].rotation.z += 0.05 + 0.04 * Math.sin(t * 2.3 + ph * 6)
+    c.body.position.y += 0.04 * Math.sin(t * 3 + ph * 6)
+  }
+  // face
+  const e = { ...(EXPR[c.st.expr || (c.name === 'mayor' && wigOnMayor(t) ? 'smug' : MOOD[h.name])] || EXPR.happy) }
+  c.brows[0].rotation.z = -e.brow; c.brows[1].rotation.z = e.brow
+  c.brows.forEach((b) => (b.position.y = 0.42 + e.browY))
+  const blink = (Math.sin(t * 1.7 + ph * 9) > 0.985) ? 0.12 : 1
+  c.eyes.forEach((ey, i) => { ey.scale.set(1, e.eyeH * blink * (c.st.wink && i === 0 ? 0.12 : 1), 1) })
+  let open = e.open
+  if (c.st.talk) open = Math.max(open, 0.15 + 0.6 * Math.abs(Math.sin(t * 19) * Math.sin(t * 7.3 + 1)))
+  c.mouth.scale.set(1 - open * 0.25, 1 + open * 4.5, 1)
+  c.mouth.position.y = -0.33 - open * 0.12
+  const sm = e.smile * (1 - open * 0.6)
+  c.corners.forEach((m) => { m.position.y = -0.33 + sm * 0.08; m.visible = open < 0.5 })
+  c.cheeks.forEach((m) => (m.visible = !!e.blush))
+}
+let pullT = 0
+const wigOnMayor = (t) => t < pullT
+
+// ---------- shots
+const S = (id) => TL.shots[id - 1]
+const crowdBase = () => {
+  place(hero, -3.6, -3.6); place(benny, -6.2, -4.4); place(baker, -10.8, -6.2, 0.4)
+  place(folkA, -13.2, -3.0, 0.5); place(folkB, -15.4, -5.2, 0.6); place(folkC, -0.6, -6.8, -0.4)
+  mayor.root.visible = false
+}
+const lookAtY = (from, to) => Math.atan2(to.x - from.x, to.z - from.z)
+let camP = V3(0, 5, 10), camT = V3(0, 4, 0), camRoll = 0, camFov = 40, wigMode = 'mayor', heroHoldsWig = false
+function closeUp(c, d, ox = 0, oy = 0, ty = 4.2) {
+  const p = c.root.position
+  camP.set(p.x + ox, 5.1 + oy, p.z + d * 1.32); camT.set(p.x + ox * 0.3, ty, p.z)
+}
+let fx = { vig: 0, flash: 0 }
+
+const SHOT = {
+  1(u, t, d) { // my close-up, hair flicking through colours
+    crowdBase(); hero.st.talk = true
+    const k = ease(u / d)
+    closeUp(hero, lerp(6.6, 5.4, k), lerp(0.7, -0.4, k))
+  },
+  2(u, t) { // townsfolk at the school
+    for (const c of [hero, benny, baker]) c.root.visible = false; mayor.root.visible = false
+    place(folkA, 17, -4.5); place(folkB, 20.5, -4.5); place(folkC, 24, -4.5)
+    folkA.arms[1].rotation.z = 2.6 + 0.35 * Math.sin(t * 14); folkA.st.idle = false // waving
+    folkB.neck.rotation.x = 0.35; folkB.arms.forEach((a) => (a.rotation.z = 0)); folkB.st.idle = false
+    folkB.body.position.y = -0.1
+    folkC.st.expr = 'angry'
+    const r = clamp((t - C(1, 3)) / 0.45)
+    if (t > C(1, 3) - 0.05) { // RUN: stomps at the camera
+      folkC.root.position.z = -4.5 + r * 3.2
+      walk(folkC, (t - C(1, 3)) * 22, 1)
+      folkC.arms[0].rotation.x = -2.6; folkC.arms[1].rotation.x = -2.6
+      folkC.st.expr = 'angry'; folkC.st.talk = true
+    }
+    const fxs = 17 + 3.5 * ease((t - C(1, 1) + 0.05) / 0.25) + 3.5 * ease((t - C(1, 2) + 0.05) / 0.25)
+    camFov = 44
+    camP.set(fxs + 0.6, 4.9, 5.8 - r * 1.2); camT.set(fxs, 3.9, -4.5)
+  },
+  3(u, t, d) { // Benny close-up, trembling
+    crowdBase()
+    benny.root.position.x += Math.sin(t * 70) * 0.04
+    benny.neck.rotation.y = 0.35 * Math.sin(t * 3.1)
+    benny.arms[0].rotation.x = -0.6; benny.arms[1].rotation.x = -0.6; benny.arms[0].rotation.z = 0.35; benny.arms[1].rotation.z = -0.35; benny.st.idle = false
+    const k = ease(u / d)
+    closeUp(benny, lerp(6.4, 5.2, k), lerp(-0.6, 0.3, k))
+  },
+  4(u, t, d) { // wide on the smashed bakery, everyone turns to Benny
+    crowdBase()
+    const turn = ease((t - C(3, 2)) / 0.35)
+    for (const c of [hero, baker, folkA, folkB, folkC]) {
+      const base = c.root.rotation.y
+      c.root.rotation.y = lerp(base, lookAtY(c.root.position, benny.root.position), turn)
+      if (turn > 0.5 && c !== hero) { c.arms[1].rotation.x = -1.4 * turn; c.st.idle = false }
+    }
+    hero.st.expr = 'sad'
+    benny.st.expr = 'scared'; benny.body.position.y = -0.15 * turn
+    benny.root.position.x += Math.sin(t * 60) * 0.03 * turn
+    camFov = 62
+    const a = lerp(0.5, -0.1, ease(u / d)), r = lerp(16.5, 14.5, ease(u / d))
+    camP.set(-7 + Math.sin(a) * r, lerp(9, 6.5, ease(u / d)), -6.5 + Math.cos(a) * r); camT.set(-7.5, 3.6, -6.5)
+  },
+  5(u, t, d) { // the baker accuses, low angle
+    crowdBase(); baker.root.rotation.y = 0.15
+    baker.st.talk = true
+    baker.arms[1].rotation.x = -1.45; baker.arms[1].rotation.z = 0.35 + 0.08 * Math.sin(t * 9); baker.st.idle = false
+    baker.arms[0].rotation.z = -0.3
+    const k = ease(u / d), p = baker.root.position
+    camP.set(p.x + lerp(-1.4, -0.6, k), lerp(3.2, 3.4, k), p.z + lerp(6.8, 5.6, k)); camT.set(p.x + 0.2, 5.0, p.z)
+  },
+  6(u, t, d) { // Benny vs. soup
+    crowdBase()
+    const g = C(5, 2), j = t - g
+    const p = benny.root.position
+    bowl.visible = true
+    benny.arms[0].rotation.x = -1.25; benny.arms[1].rotation.x = -1.25; benny.st.idle = false
+    benny.arms[0].rotation.z = 0.12; benny.arms[1].rotation.z = -0.12
+    bowl.position.set(p.x, 3.15, p.z + 2.15); bowl.rotation.set(0.25, 0, 0)
+    benny.st.expr = 'scared'
+    if (j > 0) { // jumps away, bowl drops
+      benny.body.position.y = Math.max(0, 3.2 * j - 9 * j * j) * 1.2
+      benny.root.position.z -= 1.2 * easeOut(j / 0.3)
+      benny.arms[0].rotation.x = -2.8; benny.arms[1].rotation.x = -2.8
+      benny.st.expr = 'shocked'
+      bowl.position.y = Math.max(0.45, 3.15 - 0.5 * 30 * j * j); bowl.rotation.x = 0.25 + j * 3
+    }
+    const k = ease(u / d) + 0.4 * easeOut(j / 0.25) * (j > 0 ? 1 : 0)
+    camP.set(p.x + 0.5, lerp(4.3, 4.6, k), p.z + lerp(8.4, 6.6, k)); camT.set(p.x, lerp(3.7, 4.0, k), p.z)
+  },
+  7(u, t, d) { // I stand up for him
+    crowdBase()
+    const k = ease(u / 0.6)
+    hero.root.position.set(lerp(-3.6, -5.0, k), 0, lerp(-3.6, -2.2, k))
+    if (k < 1) walk(hero, t * 14, 1 - k)
+    hero.root.rotation.y = lerp(-0.5, 0.1, k)
+    if (k >= 1) { hero.arms[0].rotation.z = -1.25; hero.arms[1].rotation.z = 1.25; hero.st.idle = false }
+    hero.st.expr = t > C(6, 2) ? 'determined' : 'scared'
+    benny.st.expr = 'scared'; benny.root.position.x += Math.sin(t * 70) * 0.03
+    const kk = ease(u / d), p = hero.root.position
+    camP.set(p.x + lerp(1.4, 0.8, kk), lerp(2.4, 2.8, kk), p.z + lerp(8.4, 6.2, kk)); camT.set(p.x - 0.4, 5.0, p.z - 0.6)
+  },
+  8(u, t, d) { // the mayor arrives (crane down), punch-in on the gold hair
+    crowdBase(); mayor.root.visible = true; place(folkC, -18, -7)
+    const w = clamp(u / 0.95)
+    place(mayor, lerp(5.0, 0.8, w), -3.6, w < 1 ? -Math.PI / 2 : lerp(-Math.PI / 2, -0.12, ease((u - 0.95) / 0.25)))
+    if (w < 1) walk(mayor, t * 10, 1)
+    mayor.st.expr = 'smug'
+    for (const c of [hero, benny, baker, folkA, folkB, folkC]) c.root.rotation.y = lerp(c.root.rotation.y, lookAtY(c.root.position, mayor.root.position), 0.8)
+    const p = mayor.root.position
+    if (t < C(7, 2)) {
+      const k = ease(u / (C(7, 2) - S(8).start))
+      camFov = 48
+      camP.set(p.x + 1.2, lerp(11, 2.4, k), lerp(8, 4.6, k)); camT.set(p.x, lerp(3.0, 5.0, k), -3.6)
+    } else {
+      const k = ease((t - C(7, 2)) / (S(8).end - C(7, 2)))
+      camFov = 40
+      camP.set(p.x + lerp(0.8, 0.3, k), 5.6, p.z + lerp(7.6, 6.6, k)); camT.set(p.x, 5.2, p.z)
+    }
+  },
+  9(u, t, d) { // "Case closed. Take him away."
+    crowdBase(); mayor.root.visible = true; place(folkC, -18, -7); place(mayor, 0.8, -3.6, -0.1)
+    mayor.st.talk = true; mayor.st.expr = 'smug'
+    const wv = clamp((u - 0.5) / 0.3)
+    mayor.arms[1].rotation.x = -1.2 * wv; mayor.arms[1].rotation.z = (0.6 + 0.35 * Math.sin(t * 12)) * wv; mayor.st.idle = wv === 0
+    const k = ease(u / d)
+    closeUp(mayor, lerp(6.4, 5.6, k), lerp(0.6, -0.2, k))
+  },
+  10(u, t, d) { // twist: his hair never changes
+    crowdBase(); mayor.root.visible = true; place(folkC, -18, -7); place(mayor, 0.8, -3.6, -0.1)
+    mayor.st.expr = 'smug'
+    fx.vig = 0.85
+    const k = ease(u / d), p = mayor.root.position
+    camP.set(p.x + lerp(1.0, 0.3, k), 5.6, p.z + lerp(6.2, 5.0, k)); camT.set(p.x, 5.25, p.z)
+    camRoll = lerp(0.04, 0.14, k)
+  },
+  11(u, t, d) { // I jump, grab and PULL
+    crowdBase(); mayor.root.visible = true; place(folkC, -18, -7); place(folkA, -16, -3); place(baker, -12, -6.2, 0.6)
+    place(mayor, 0.8, -3.6, -0.9)
+    const a = C(10, 0), b = C(10, 1), c2 = C(10, 2)
+    hero.root.rotation.y = 1.0; hero.st.idle = false; hero.st.expr = 'determined'
+    let x = -4.2, y = 0
+    if (t < a) { x = -4.2 }
+    else if (t < b) { const q = (t - a) / (b - a); x = lerp(-4.2, -1.9, easeOut(q * 1.3)); y = Math.sin(clamp(q * 1.2) * Math.PI * 0.62) * 1.6; walk(hero, t * 16, 1 - q) }
+    else if (t < c2) { x = -1.9; y = 1.2 + 0.05 * Math.sin(t * 30) }
+    else { const q = (t - c2); x = lerp(-1.9, -3.6, easeOut(q / 0.5)); y = Math.max(0, 1.2 + 4 * q - 14 * q * q) }
+    hero.root.position.set(x, y, -3.0)
+    if (t >= a) { hero.arms[1].rotation.x = -2.3; hero.arms[1].rotation.z = 0.5; hero.arms[0].rotation.z = -0.5 }
+    if (t >= c2) { hero.arms[1].rotation.x = -2.9; hero.arms[1].rotation.z = 0.2; hero.root.rotation.y = lerp(1.0, 0.4, ease((t - c2) / 0.4)); hero.st.expr = 'happy' }
+    mayor.st.expr = t >= c2 ? 'shocked' : t >= b ? 'scared' : 'smug'
+    mayor.neck.rotation.z = t >= b && t < c2 ? 0.12 * Math.sin(t * 25) : 0
+    fx.flash = t >= c2 ? 0.8 * Math.exp(-(t - c2) * 14) : 0
+    camFov = 50
+    const k = ease(u / d)
+    camP.set(lerp(-1.0, -1.4, k), 4.8, lerp(9.2, 8.0, k)); camT.set(-1.3, 4.5, -3.4)
+  },
+  12(u, t, d) { // GREEN means guilty
+    crowdBase(); mayor.root.visible = true; place(folkC, -18, -7); place(mayor, 0.8, -3.6, -0.1)
+    mayor.st.expr = 'shocked'
+    mayor.root.position.x += Math.sin(t * 40) * 0.025
+    const g = C(11, 3), k = ease(u / d), pi = easeOut((t - g) / 0.18) * (t > g ? 1 : 0)
+    closeUp(mayor, lerp(6.2, 5.4, k) - pi * 0.9, lerp(-0.5, 0.2, k), pi * 0.15)
+  },
+  13(u, t, d) { // everyone points at the mayor (his point of view)
+    for (const c of CHARS) c.root.visible = false
+    const crowd = [[baker, -6.6, -3.5], [benny, -8.8, -5.9], [folkA, -9.0, -1.3], [folkB, -11.2, -4.4], [folkC, -11.4, -7.2]]
+    const camPos = V3(1.4, 5.0, -3.6)
+    for (const [c, x, z] of crowd) {
+      c.root.visible = true; place(c, x, z); c.root.rotation.y = lookAtY(c.root.position, camPos)
+      c.arms[1].rotation.x = -1.5; c.arms[1].rotation.z = 0.15; c.st.idle = false
+      c.st.expr = 'angry'
+    }
+    baker.st.talk = speaking('baker', t)
+    camFov = 56
+    const k = ease(u / d)
+    camP.set(lerp(2.2, 0.8, k), 5.2, -3.8); camT.set(-8, 3.9, -4.2)
+  },
+  14(u, t, d) { // Benny goes yellow, I go pink
+    for (const c of CHARS) c.root.visible = false
+    hero.root.visible = benny.root.visible = true
+    place(hero, -4.4, -3.4, -0.15); place(benny, -6.6, -3.6, 0.2)
+    heroHoldsWig = true
+    benny.st.expr = t > C(14, 0) + 0.5 ? 'happy' : 'scared'
+    if (t > C(14, 0) + 0.5) { const j = t - C(14, 0) - 0.5; benny.body.position.y = Math.max(0, 2.2 * j - 7 * j * j); benny.arms[0].rotation.z = -2.6; benny.arms[1].rotation.z = 2.6; benny.st.idle = false }
+    const look = t > C(14, 2) ? 0 : t > C(14, 1) ? -0.55 : 0
+    hero.neck.rotation.y = look
+    if (t > C(14, 2)) { hero.st.expr = 'love'; hero.neck.rotation.z = -0.1 }
+    const k = ease(u / d)
+    camFov = 50
+    camP.set(-5.5, 5.1, lerp(6.6, 5.0, k)); camT.set(-5.5, 3.9, -3.6)
+  },
+  15(u, t, d) { // back to me (same framing as shot 1) + the wig
+    for (const c of CHARS) c.root.visible = false
+    hero.root.visible = true; place(hero, -3.6, -3.6)
+    hero.st.talk = speaking('me', t); heroHoldsWig = true
+    const up = ease((t - C(15, 3)) / 0.3)
+    hero.arms[1].rotation.x = lerp(0, -0.35, up); hero.arms[1].rotation.z = lerp(0.1, 2.7, up); hero.st.idle = up === 0
+    hero.st.expr = 'love'
+    hero.st.wink = t > C(15, 4)
+    if (t > LE(15)) hero.st.talk = false
+    const k = ease(u / d)
+    closeUp(hero, lerp(6.4, 5.8, k), lerp(0.5, 0.1, k))
+    if (up > 0) {
+      const p = hero.root.position
+      camFov = lerp(40, 52, up)
+      camP.lerp(V3(p.x + 1.6, 5.4, p.z + 7.9), up); camT.lerp(V3(p.x + 1.45, 4.8, p.z), up)
+    }
+  },
+}
+
+// ---------- captions
+const WORDCOL = { HAIR: null, YELLOW: HAIR.yellow, HAPPY: HAIR.yellow, BLUE: '#4ea0ff', SAD: '#4ea0ff', RED: '#ff3b3b', RUN: '#ff3b3b',
+  PURPLE: '#b66bff', SCARED: '#b66bff', GOLD: '#f5b921', GREEN: '#3bf060', GUILTY: '#3bf060', PINK: '#ff7ad0', WIG: '#f5b921', PULLED: '#ffd21f' }
+const RAINBOW = [HAIR.yellow, '#4ea0ff', '#ff3b3b', '#b66bff', '#3bf060', '#ff7ad0']
+const capEl = document.getElementById('cap')
+function captionAt(t) {
+  let cur = null
+  for (const l of TL.lines) for (const ch of l.chunks) if (ch.start <= t) cur = ch
+  return cur
+}
+function drawCaption(t) {
+  const ch = captionAt(t)
+  if (!ch) { capEl.innerHTML = ''; return }
+  const html = ch.text.split(' ').map((w) => {
+    const key = w.toUpperCase().replace(/[^A-Z]/g, '')
+    if (key === 'HAIR') return `<span style="color:${RAINBOW[Math.floor(t * 4) % RAINBOW.length]}">${w}</span>`
+    return WORDCOL[key] ? `<span style="color:${WORDCOL[key]}">${w}</span>` : w
+  }).join(' ')
+  capEl.innerHTML = html
+  const a = t - ch.start
+  const s = 1 + 0.22 * Math.exp(-a * 16) * Math.cos(a * 30)
+  capEl.style.transform = `scale(${s.toFixed(3)}) rotate(${(Math.sin(ch.start * 13) * 1.5).toFixed(2)}deg)`
+}
+
+// ---------- camera shake from hit events
+const HIT = { thud: 0.18, crash: 0.3, sting: 0.12, boing: 0.06 }
+function shakeAt(t) {
+  let a = 0
+  for (const e of TL.events) { const w = HIT[e.name]; if (w && t >= e.t && t < e.t + 0.6) a += w * Math.exp(-(t - e.t) * 8) }
+  return a
+}
+
+// ---------- render
+window.render = function (t) {
+  t = Math.min(t, TL.total - 1e-3)
+  pullT = C(10, 2)
+  const sh = TL.shots.find((s) => t >= s.start && t < s.end) || TL.shots.at(-1)
+  CHARS.forEach(resetChar)
+  camRoll = 0; camFov = 40; fx = { vig: 0, flash: 0 }; heroHoldsWig = t >= pullT; bowl.visible = false
+  SHOT[sh.id](t - sh.start, t, sh.end - sh.start)
+  for (const c of CHARS) applyChar(c, t)
+  // hide the green hair under the wig while it is on
+  mayor.hair.visible = !wigOnMayor(t)
+  // place the wig
+  scene.updateMatrixWorld(true)
+  wig.visible = true
+  if (wigOnMayor(t)) {
+    if (!mayor.root.visible) wig.visible = false
+    mayor.neck.updateMatrixWorld(true)
+    const m = new THREE.Matrix4().makeTranslation(0, 1.6, 0)
+    wig.matrixAutoUpdate = false
+    wig.matrix.copy(mayor.neck.matrixWorld).multiply(m)
+    wig.scale.set(1, 1, 1)
+  } else {
+    if (!hero.root.visible) wig.visible = false
+    const hand = hero.arms[1].userData.hand
+    const hp = new THREE.Vector3(); hand.getWorldPosition(hp)
+    const q = new THREE.Quaternion(); hero.root.getWorldQuaternion(q)
+    const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.25 + 0.15 * Math.sin(t * 6), 0.3, 0.2))
+    wig.matrixAutoUpdate = false
+    wig.matrix.compose(hp.clone().add(V3(0, 0.15, 0)), q.multiply(tilt), V3(0.85, 0.85, 0.85))
+  }
+  // sparkles while the wig is on and close to camera
+  const wp = new THREE.Vector3().setFromMatrixPosition(wig.matrix)
+  const showSpark = wigOnMayor(t) && (sh.id === 8 || sh.id === 9 || sh.id === 10) && wig.visible
+  sparkles.forEach((s, i) => {
+    const tw = Math.max(0, Math.sin(t * 5 + i * 2.1))
+    s.visible = showSpark && tw > 0.2
+    const a = i / sparkles.length * Math.PI * 2 + t * 0.6
+    s.position.set(wp.x + Math.cos(a) * 1.35, wp.y + 0.9 + Math.abs(Math.sin(i * 1.7)) * 0.7, wp.z + Math.sin(a) * 0.9)
+    s.rotation.set(0, 0, Math.PI / 4 + t * 2)
+    s.scale.setScalar(0.6 + tw * 1.4)
+    s.lookAt(camP)
+  })
+  // hair-change bursts (the rule, made loud)
+  let bi = 0
+  for (const c of CHARS) {
+    const h = c.hairInfo
+    if (!c.root.visible || !h || h.tau > 0.5 || h.tau < 0 || h.pop === 0) continue
+    if (c === mayor && wigOnMayor(t)) continue
+    const hp = new THREE.Vector3(); c.hair.getWorldPosition(hp)
+    for (let i = 0; i < 8 && bi < burst.length; i++, bi++) {
+      const m = burst[bi]
+      const a = (i / 8) * Math.PI * 2 + h.idx, r = 1.1 + h.tau * 5
+      m.visible = true; m.material.color.copy(h.color)
+      m.position.set(hp.x + Math.cos(a) * r, hp.y + 0.6 + Math.sin(a) * r * 0.7, hp.z + 0.4)
+      m.scale.setScalar(0.32 * (1 - h.tau / 0.5)); m.rotation.set(t * 5, t * 7, a)
+    }
+  }
+  for (; bi < burst.length; bi++) burst[bi].visible = false
+  // camera
+  const sk = shakeAt(t)
+  const shake = V3(Math.sin(t * 61) * sk, Math.sin(t * 47 + 1) * sk, 0)
+  camera.fov = camFov; camera.updateProjectionMatrix()
+  camera.position.copy(camP).add(shake)
+  camera.up.set(0, 1, 0)
+  camera.lookAt(camT.clone().add(shake.multiplyScalar(0.5)))
+  camera.rotateZ(camRoll + Math.sin(t * 53) * sk * 0.05)
+  renderer.render(scene, camera)
+  document.getElementById('vig').style.opacity = fx.vig
+  document.getElementById('flash').style.opacity = fx.flash
+  drawCaption(t)
+}
+window.render(0)
+</script>
+</body>
+</html>
