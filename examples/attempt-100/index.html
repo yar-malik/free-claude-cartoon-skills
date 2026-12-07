@@ -1,0 +1,549 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Attempt 100</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+  canvas { display: block; }
+  .txt { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none;
+    font-family: "Arial Black", "Arial Rounded MT Bold", Impact, sans-serif; font-weight: 900;
+    paint-order: stroke fill; -webkit-text-stroke: 14px #111; letter-spacing: 1px; }
+  #counter { top: 150px; font-size: 104px; color: #ff3b30; transform-origin: 50% 50%; }
+  #counter span { display: inline-block; background: rgba(255,255,255,0.0); }
+  #capwrap { position: absolute; left: 70px; right: 70px; top: 1250px; height: 330px; display: flex; align-items: center; justify-content: center; }
+  #cap { font-size: 92px; line-height: 1.08; text-align: center; color: #fff; transform-origin: 50% 50%;
+    font-family: "Arial Black", Impact, sans-serif; font-weight: 900; paint-order: stroke fill; -webkit-text-stroke: 16px #111; }
+  #who { position: absolute; left: 0; right: 0; top: 1190px; text-align: center; font-size: 44px; color: #fff;
+    font-family: "Arial Black", Impact, sans-serif; paint-order: stroke fill; -webkit-text-stroke: 10px #111; }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="flash"></div>
+  <div id="counter" class="txt"><span id="ctext">ATTEMPT #100</span></div>
+  <div id="who"></div>
+  <div id="capwrap"><div id="cap"></div></div>
+</div>
+<script src="three.min.js"></script>
+<script src="timeline.js"></script>
+<script>
+const W = 1080, H = 1920
+const TL = window.TL, EV = TL.ev
+const stage = document.getElementById('stage')
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+renderer.setPixelRatio(1); renderer.setSize(W, H)
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap
+stage.insertBefore(renderer.domElement, stage.firstChild)
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 400)
+
+// ---------- helpers ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x))
+const lerp = (a, b, k) => a + (b - a) * k
+const seg = (t, a, b) => clamp((t - a) / (b - a))
+const smooth = (k) => k * k * (3 - 2 * k)
+const easeOut = (k) => 1 - Math.pow(1 - k, 3)
+const easeOutBack = (k) => { const c = 1.9; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2) }
+const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) }
+const shotAt = (t) => { for (let i = 0; i < TL.shots.length; i++) if (t < TL.shots[i].end) return i; return TL.shots.length - 1 }
+const S = (name) => TL.shots.find((s) => s.name === name)
+const L = (id) => TL.lines.find((l) => l.id === id)
+const talking = (who, t) => TL.lines.some((l) => l.who === who && t >= l.start && t <= l.end)
+const mouthLevel = (t) => { const v = Math.abs(Math.sin(t * 19) + 0.6 * Math.sin(t * 31 + 1)); return v > 0.9 ? 2 : v > 0.35 ? 1 : 0 }
+
+// ---------- sky ----------
+{
+  const c = document.createElement('canvas'); c.width = 4; c.height = 512
+  const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 512)
+  gr.addColorStop(0, '#2f8cff'); gr.addColorStop(0.55, '#7cc4ff'); gr.addColorStop(1, '#ffd9a8')
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 512)
+  scene.background = new THREE.CanvasTexture(c)
+}
+scene.fog = new THREE.Fog(0xffc89a, 30, 90)
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0xdff1ff, 0xff7a30, 0.75))
+const sun = new THREE.DirectionalLight(0xffffff, 0.85)
+sun.position.set(8, 18, 10); sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 60 })
+scene.add(sun); scene.add(sun.target)
+const lavaGlow = new THREE.PointLight(0xff5a00, 0.9, 14); scene.add(lavaGlow)
+
+// ---------- lava ----------
+const LAVA_Y = -0.55
+const lavaMat = new THREE.ShaderMaterial({
+  uniforms: { time: { value: 0 } },
+  vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+  fragmentShader: `uniform float time; varying vec3 vW;
+    void main(){ vec2 p = vW.xz*0.35;
+      float n = sin(p.x*3.1+time*1.3)*sin(p.y*2.7-time*1.1) + 0.6*sin((p.x+p.y)*2.2+time*2.0) + 0.35*sin(p.x*7.0-p.y*5.0+time*3.0);
+      vec3 c = mix(vec3(1.0,0.22,0.0), vec3(1.0,0.78,0.12), smoothstep(0.1,1.2,n));
+      c = mix(vec3(0.55,0.05,0.0), c, smoothstep(-1.4,-0.6,n));
+      float d = length(vW.xz - cameraPosition.xz);
+      c = mix(c, vec3(1.0,0.6,0.35), clamp((d-35.0)/60.0,0.0,0.7));
+      gl_FragColor = vec4(c,1.0); }`,
+})
+const lava = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), lavaMat)
+lava.rotation.x = -Math.PI / 2; lava.position.y = LAVA_Y; scene.add(lava)
+
+// lava bubbles
+const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xffb020 })
+const bubbles = []
+for (let i = 0; i < 40; i++) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), bubbleMat)
+  const side = hash(i) < 0.5 ? -1 : 1
+  m.userData = { x: side * (1.6 + hash(i + 3) * 10), z: 6 - hash(i + 7) * 32, ph: hash(i + 11) * 3, per: 1.2 + hash(i + 13) * 1.4, r: 0.15 + hash(i + 17) * 0.25 }
+  scene.add(m); bubbles.push(m)
+}
+
+// ---------- obby course ----------
+const box = (w, h, d, color, x, y, z, opt = {}) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color, ...opt }))
+  m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m
+}
+const checkerTex = (a, b, n) => {
+  const c = document.createElement('canvas'); c.width = c.height = 128
+  const g = c.getContext('2d')
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = (i + j) % 2 ? a : b; g.fillRect(i * 128 / n, j * 128 / n, 128 / n, 128 / n) }
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; return t
+}
+const studTex = (col) => {
+  const c = document.createElement('canvas'); c.width = c.height = 64
+  const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 64, 64)
+  g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, 61, 61)
+  g.fillStyle = 'rgba(255,255,255,0.18)'; g.beginPath(); g.arc(32, 32, 12, 0, 7); g.fill()
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t
+}
+const pad = (w, d, color, x, z) => {
+  const tex = studTex(color); tex.repeat.set(w, d)
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1, d), [
+    new THREE.MeshLambertMaterial({ color }), new THREE.MeshLambertMaterial({ color }),
+    new THREE.MeshLambertMaterial({ map: tex }), new THREE.MeshLambertMaterial({ color }),
+    new THREE.MeshLambertMaterial({ color }), new THREE.MeshLambertMaterial({ color })])
+  m.position.set(x, -0.5, z); m.castShadow = m.receiveShadow = true; scene.add(m)
+  box(w * 0.8, 6, d * 0.8, 0x6b4a3a, x, -4, z) // support pillar into lava
+  return m
+}
+const START_Z = 0, PAD1_Z = -5.5, PAD2_Z = -9.5, FIN_Z = -15
+pad(5, 5, '#3fbf4f', 0, START_Z)
+pad(2.4, 2.4, '#ff4fa0', 0, PAD1_Z)
+pad(2.4, 2.4, '#3fa7ff', 0, PAD2_Z)
+const fin = pad(6, 5, '#ffc21a', 0, FIN_Z)
+// finish flag
+box(0.15, 4, 0.15, 0xdddddd, 2.4, 2, FIN_Z - 1.8)
+{
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.1), new THREE.MeshLambertMaterial({ map: checkerTex('#111', '#fff', 6), side: THREE.DoubleSide }))
+  f.position.set(1.5, 3.4, FIN_Z - 1.8); scene.add(f); window.flag = f
+}
+// spawn pad marker
+{
+  const sp = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 1.6), new THREE.MeshLambertMaterial({ color: 0xe8e8e8 }))
+  sp.position.set(0.4, 0.04, 0.9); sp.receiveShadow = true; scene.add(sp)
+}
+// decor towers + floating blocks
+const decorCols = [0xff5d5d, 0x4fd1ff, 0xb46bff, 0x5be37a, 0xffa53a, 0xff6fd8]
+for (let i = 0; i < 16; i++) {
+  const side = i % 2 ? 1 : -1, h = 3 + hash(i) * 7
+  box(1.6 + hash(i + 1) * 1.5, h, 1.6 + hash(i + 2) * 1.5, decorCols[i % 6], side * (7 + hash(i + 4) * 7), h / 2 - 0.6, 8 - i * 3.6)
+}
+const floaters = []
+for (let i = 0; i < 10; i++) floaters.push(box(0.9, 0.9, 0.9, decorCols[(i + 2) % 6], (i % 2 ? 1 : -1) * (4 + hash(i + 40) * 4), 4 + hash(i + 41) * 4, 4 - i * 4))
+// blocky clouds
+const clouds = []
+for (let i = 0; i < 9; i++) {
+  const g = new THREE.Group()
+  for (let k = 0; k < 4; k++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(2 + hash(i * 9 + k) * 2, 1 + hash(i * 7 + k), 1.6), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x666666 }))
+    m.position.set(k * 1.4 - 2, hash(i * 5 + k) * 0.6, 0); g.add(m)
+  }
+  g.userData = { x: -30 + hash(i + 60) * 60, y: 12 + hash(i + 61) * 10, z: -10 - hash(i + 62) * 40 }
+  scene.add(g); clouds.push(g)
+}
+
+// ---------- faces ----------
+const faceCache = {}
+function drawFace(who, expr, m, burnt) {
+  const key = who + expr + m + (burnt > 0.5 ? 'b' : '')
+  if (faceCache[key]) return faceCache[key]
+  const c = document.createElement('canvas'); c.width = c.height = 256
+  const g = c.getContext('2d')
+  const skin = burnt > 0.5 ? '#222' : (who === 'noob' ? '#ffd23f' : '#f2c49b')
+  g.fillStyle = skin; g.fillRect(0, 0, 256, 256)
+  const ink = burnt > 0.5 ? '#fff' : '#1a1a1a'
+  g.lineCap = 'round'; g.lineJoin = 'round'
+  const eye = (x, y, rx, ry) => { g.fillStyle = ink; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); if (burnt <= 0.5) { g.fillStyle = '#fff'; g.beginPath(); g.arc(x - rx * 0.3, y - ry * 0.35, rx * 0.35, 0, 7); g.fill() } }
+  const brow = (x1, y1, x2, y2) => { g.strokeStyle = ink; g.lineWidth = 12; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke() }
+  const mouthOpen = (x, y, w, h) => { g.fillStyle = '#5a0f1a'; g.beginPath(); g.ellipse(x, y, w, h, 0, 0, 7); g.fill(); g.fillStyle = '#ff6b7a'; g.beginPath(); g.ellipse(x, y + h * 0.45, w * 0.6, h * 0.4, 0, 0, 7); g.fill() }
+  const smile = (x, y, w, d) => { g.strokeStyle = ink; g.lineWidth = 11; g.beginPath(); g.moveTo(x - w, y); g.quadraticCurveTo(x, y + d, x + w, y); g.stroke() }
+  const shades = () => {
+    g.fillStyle = '#0d0d0d'
+    g.beginPath(); g.moveTo(34, 88); g.lineTo(222, 88); g.lineTo(212, 132); g.lineTo(150, 136); g.lineTo(128, 112); g.lineTo(106, 136); g.lineTo(44, 132); g.closePath(); g.fill()
+    g.fillStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.moveTo(60, 96); g.lineTo(84, 96); g.lineTo(66, 124); g.lineTo(50, 124); g.fill()
+    g.beginPath(); g.moveTo(170, 96); g.lineTo(190, 96); g.lineTo(174, 124); g.lineTo(158, 124); g.fill()
+  }
+  if (who === 'noob') {
+    if (expr === 'happy') {
+      g.strokeStyle = ink; g.lineWidth = 13
+      g.beginPath(); g.arc(85, 118, 22, Math.PI * 1.1, Math.PI * 1.9); g.stroke()
+      g.beginPath(); g.arc(171, 118, 22, Math.PI * 1.1, Math.PI * 1.9); g.stroke()
+      g.fillStyle = 'rgba(255,90,90,0.45)'; g.beginPath(); g.arc(55, 160, 18, 0, 7); g.arc(201, 160, 18, 0, 7); g.fill()
+      g.fillStyle = '#5a0f1a'; g.beginPath(); g.moveTo(78, 160); g.quadraticCurveTo(128, 240 + m * 8, 178, 160); g.closePath(); g.fill()
+      g.fillStyle = '#fff'; g.fillRect(92, 160, 72, 12)
+    } else if (expr === 'shock' || expr === 'scared') {
+      g.fillStyle = burnt > 0.5 ? '#fff' : '#fff'; g.beginPath(); g.arc(82, 112, 38, 0, 7); g.arc(174, 112, 38, 0, 7); g.fill()
+      g.strokeStyle = ink; g.lineWidth = 6; g.beginPath(); g.arc(82, 112, 38, 0, 7); g.stroke(); g.beginPath(); g.arc(174, 112, 38, 0, 7); g.stroke()
+      g.fillStyle = '#1a1a1a'; g.beginPath(); g.arc(82, 116, 11, 0, 7); g.arc(174, 116, 11, 0, 7); g.fill()
+      if (expr === 'shock') { brow(48, 52, 108, 44); brow(148, 44, 208, 52); mouthOpen(128, 196, 26 + m * 4, 30 + m * 6) }
+      else { brow(50, 62, 106, 50); brow(150, 50, 206, 62); g.strokeStyle = ink; g.lineWidth = 9; g.beginPath(); g.moveTo(84, 200); for (let i = 0; i <= 8; i++) g.lineTo(84 + i * 11, 200 + (i % 2 ? -10 : 10)); g.stroke() }
+    } else if (expr === 'cry') {
+      g.strokeStyle = ink; g.lineWidth = 12
+      g.beginPath(); g.moveTo(60, 100); g.lineTo(100, 118); g.lineTo(60, 132); g.stroke()
+      g.beginPath(); g.moveTo(196, 100); g.lineTo(156, 118); g.lineTo(196, 132); g.stroke()
+      brow(56, 74, 104, 90); brow(200, 74, 152, 90)
+      g.fillStyle = '#4fb6ff'; g.fillRect(70, 136, 26, 120); g.fillRect(160, 136, 26, 120)
+      mouthOpen(128, 196, 34, 18 + m * 8)
+    } else if (expr === 'burnt') {
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(82, 112, 26, 0, 7); g.arc(174, 112, 26, 0, 7); g.fill()
+      g.fillStyle = '#111'; g.beginPath(); g.arc(82, 112, 7, 0, 7); g.arc(174, 112, 7, 0, 7); g.fill()
+      g.fillStyle = '#fff'; g.beginPath(); g.ellipse(128, 196, 22, 26, 0, 0, 7); g.fill(); g.fillStyle = '#111'; g.beginPath(); g.ellipse(128, 198, 14, 18, 0, 0, 7); g.fill()
+    } else { // normal / determined
+      eye(85, 112, 17, 26); eye(171, 112, 17, 26)
+      if (expr === 'determined') { brow(56, 66, 108, 84); brow(200, 66, 148, 84) }
+      if (m > 0) mouthOpen(128, 186, 32, 10 + m * 9)
+      else if (expr === 'determined') { smile(128, 182, 40, 22); g.fillStyle = '#fff' }
+      else smile(128, 182, 34, 18)
+    }
+  } else { // pro
+    if (expr === 'awkward') { brow(52, 62, 104, 70); brow(152, 70, 204, 62) }
+    else if (expr === 'cool') brow(150, 72, 204, 62)
+    shades()
+    if (m > 0) mouthOpen(140, 190, 26, 8 + m * 8)
+    else if (expr === 'cool') { g.strokeStyle = ink; g.lineWidth = 10; g.beginPath(); g.moveTo(100, 192); g.quadraticCurveTo(150, 198, 176, 176); g.stroke() }
+    else if (expr === 'awkward') {
+      g.strokeStyle = ink; g.lineWidth = 9; g.beginPath(); g.moveTo(96, 192); for (let i = 0; i <= 6; i++) g.lineTo(96 + i * 11, 192 + (i % 2 ? -7 : 7)); g.stroke()
+      g.fillStyle = '#7fd3ff'; g.beginPath(); g.moveTo(222, 40); g.quadraticCurveTo(244, 80, 222, 86); g.quadraticCurveTo(200, 80, 222, 40); g.fill()
+    } else { g.strokeStyle = ink; g.lineWidth = 10; g.beginPath(); g.moveTo(104, 190); g.lineTo(162, 190); g.stroke() }
+  }
+  const tex = new THREE.CanvasTexture(c)
+  faceCache[key] = tex; return tex
+}
+
+// ---------- characters ----------
+function makeChar(who, cols) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body)
+  const mats = []
+  const part = (w, h, d, color, parent, x, y, z) => {
+    const mat = new THREE.MeshLambertMaterial({ color }); mat.userData.base = new THREE.Color(color); mats.push(mat)
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m
+  }
+  const pivot = (x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); g.userData.base = new THREE.Vector3(x, y, z); body.add(g); return g }
+  const legL = pivot(0.25, 1.0, 0), legR = pivot(-0.25, 1.0, 0)
+  part(0.48, 1.0, 0.5, cols.leg, legL, 0, -0.5, 0); part(0.48, 1.0, 0.5, cols.leg, legR, 0, -0.5, 0)
+  const torso = pivot(0, 1.5, 0); part(1.0, 1.0, 0.5, cols.torso, torso, 0, 0, 0)
+  const armL = pivot(0.74, 1.95, 0), armR = pivot(-0.74, 1.95, 0)
+  part(0.46, 1.0, 0.48, cols.arm, armL, 0, -0.42, 0); part(0.46, 1.0, 0.48, cols.arm, armR, 0, -0.42, 0)
+  const head = pivot(0, 2.0, 0)
+  const hm = [0, 1, 2, 3, 4, 5].map(() => { const mm = new THREE.MeshLambertMaterial({ color: cols.head }); mm.userData.base = new THREE.Color(cols.head); mats.push(mm); return mm })
+  const faceMat = new THREE.MeshLambertMaterial({ map: drawFace(who, 'normal', 0, 0) }); faceMat.userData.face = true; mats.push(faceMat)
+  hm[4] = faceMat
+  const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.86, 0.86), hm); headMesh.position.y = 0.45; headMesh.castShadow = true; head.add(headMesh)
+  if (who === 'pro') {
+    part(0.96, 0.22, 0.96, 0x2a1a12, head, 0, 0.94, -0.02)
+    for (let i = 0; i < 4; i++) { const s = part(0.26, 0.3, 0.26, 0x2a1a12, head, -0.33 + i * 0.22, 1.12, 0.1 - (i % 2) * 0.3); s.rotation.z = (i - 1.5) * 0.25 }
+    part(0.96, 0.4, 0.2, 0x2a1a12, head, 0, 0.7, -0.4)
+    part(1.02, 0.14, 0.52, 0xe8262c, torso, 0, 0.12, 0) // red stripe
+    part(0.48, 0.14, 0.5, 0xe8262c, armL, 0, -0.3, 0); part(0.48, 0.14, 0.5, 0xe8262c, armR, 0, -0.3, 0)
+    part(0.5, 0.3, 0.06, 0x222222, torso, 0, -0.28, 0.27) // pocket
+    part(0.5, 0.18, 0.56, 0xffffff, legL, 0, -0.93, 0.03); part(0.5, 0.18, 0.56, 0xffffff, legR, 0, -0.93, 0.03) // sneakers
+  }
+  scene.add(root)
+  return { who, root, body, legL, legR, armL, armR, torso, head, mats, faceMat, parts: [head, torso, armL, armR, legL, legR] }
+}
+const noob = makeChar('noob', { head: 0xffd23f, torso: 0x1e7bff, arm: 0xffd23f, leg: 0x55c22c })
+const pro = makeChar('pro', { head: 0xf2c49b, torso: 0x1f1f24, arm: 0x1f1f24, leg: 0x3a3a48 })
+
+const defPose = () => ({ x: 0, y: 0, z: 0, ry: 0, lean: 0, tilt: 0, sq: 1, scale: 1, armL: [0, 0], armR: [0, 0], legL: 0, legR: 0, head: [0, 0, 0], expr: 'normal', talk: false, burnt: 0, breakDt: -1, visible: true })
+function applyPose(ch, p, t) {
+  ch.root.visible = p.visible
+  ch.root.position.set(p.x, p.y, p.z); ch.root.rotation.y = p.ry
+  ch.body.rotation.set(p.lean, 0, p.tilt)
+  ch.body.scale.set(p.scale * (2 - p.sq) ** 0.5, p.scale * p.sq, p.scale * (2 - p.sq) ** 0.5)
+  ch.armL.rotation.set(p.armL[0], 0, p.armL[1]); ch.armR.rotation.set(p.armR[0], 0, p.armR[1])
+  ch.legL.rotation.set(p.legL, 0, 0); ch.legR.rotation.set(p.legR, 0, 0)
+  ch.head.rotation.set(p.head[0], p.head[1], p.head[2])
+  const m = p.talk ? Math.max(1, mouthLevel(t)) * (mouthLevel(t) > 0 ? 1 : 0) : 0
+  ch.faceMat.map = drawFace(ch.who, p.expr, p.talk ? mouthLevel(t) : 0, p.burnt)
+  const dark = new THREE.Color(0x1c1410)
+  for (const mt of ch.mats) if (mt.userData.base) mt.color.copy(mt.userData.base).lerp(dark, p.burnt)
+  // breaking apart
+  const V = [[0, 7, 1.5], [0.4, 4, 2.2], [3.2, 5, 1], [-3.2, 5, 1], [1.4, 3, 2.4], [-1.4, 3, 2.4]]
+  ch.parts.forEach((g, i) => {
+    g.position.copy(g.userData.base)
+    if (p.breakDt >= 0) {
+      const d = p.breakDt
+      g.position.x += V[i][0] * d; g.position.y += V[i][1] * d - 9 * d * d; g.position.z += V[i][2] * d
+      g.rotation.x += d * 9 * (i % 2 ? 1 : -1); g.rotation.z += d * 7 * (i % 3 - 1)
+    }
+  })
+}
+
+// ---------- particles ----------
+const smokeMat = new THREE.MeshLambertMaterial({ color: 0x555555, transparent: true, opacity: 0.8 })
+const smoke = []
+for (let i = 0; i < 26; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), smokeMat.clone()); scene.add(m); smoke.push(m) }
+const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfff27a })
+const sparks = []
+for (let i = 0; i < 16; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), sparkMat); scene.add(m); sparks.push(m) }
+const splashMat = new THREE.MeshBasicMaterial({ color: 0xffd040 })
+const splash = []
+for (let i = 0; i < 18; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.16), splashMat); scene.add(m); splash.push(m) }
+
+// ---------- course positions ----------
+const NOOB_START = [0.4, 0, -1.4], PRO_START = [-1.3, 0, 0.6]
+const JUMP_Z = [-1.4, PAD1_Z, PAD2_Z, -12.85]
+const NOOB_FIN = [1.0, 0, -13.5], PRO_FIN = [-1.1, 0, -13.5]
+
+// ---------- noob animation ----------
+function noobPose(t) {
+  const p = defPose(), sh = TL.shots[shotAt(t)].name
+  p.talk = talking('noob', t)
+  const breathe = Math.sin(t * 3) * 0.03
+  if (sh === 'hook' || sh === 'pro') {
+    [p.x, p.y, p.z] = NOOB_START; p.ry = Math.PI + 0.25
+    const b = Math.abs(Math.sin(t * 7))
+    p.sq = 1 - 0.09 * b; p.lean = 0.15; p.armL = [0.7, 0.15]; p.armR = [0.7, -0.15]; p.legL = 0.15; p.legR = -0.15
+    p.expr = 'determined'; p.head = [0, 0, Math.sin(t * 7) * 0.05]
+  } else if (sh === 'run') {
+    p.x = 0; p.ry = Math.PI; p.expr = 'determined'
+    const J = EV.jumps, jd = EV.jumpDur
+    let z = JUMP_Z[0], air = -1
+    for (let k = 0; k < 3; k++) {
+      if (t >= J[k]) { const k2 = seg(t, J[k], J[k] + jd); z = lerp(JUMP_Z[k], JUMP_Z[k + 1], k2); if (k2 < 1) air = k2 }
+    }
+    p.z = z
+    if (air >= 0) {
+      p.y = 1.7 * 4 * air * (1 - air); p.armL = [-2.7, 0.3]; p.armR = [-2.7, -0.3]; p.legL = -0.9; p.legR = 0.5; p.expr = 'shock'
+    } else {
+      p.armL = [0.4, 0.2]; p.armR = [0.4, -0.2]
+      const sinceLand = Math.min(...J.map((j) => (t - j - jd >= 0 ? t - j - jd : 9)))
+      if (sinceLand < 0.15) p.sq = 1 - 0.25 * Math.sin(sinceLand / 0.15 * Math.PI)
+    }
+    if (t >= EV.land && t < EV.wobbleEnd) { // wobble on the edge, windmilling
+      const k = seg(t, EV.land, EV.wobbleEnd)
+      p.lean = -0.55 * Math.sin(k * Math.PI * 3) * (1 - k * 0.6) - 0.15
+      p.armL = [t * 22, 1.3]; p.armR = [t * 22 + Math.PI, -1.3]; p.expr = 'scared'; p.legL = 0.2
+    }
+    if (t >= EV.wobbleEnd) { // cheer, turn to camera
+      const k = seg(t, EV.wobbleEnd, EV.wobbleEnd + 0.22)
+      p.ry = lerp(Math.PI, 0.35, smooth(k)); p.z = lerp(JUMP_Z[3], -13.2, smooth(k))
+      p.y = 0.5 * Math.abs(Math.sin((t - EV.wobbleEnd) * 9)); p.armL = [-2.9, 0.35]; p.armR = [-2.9, -0.35]
+      p.legL = p.y > 0.1 ? -0.4 : 0; p.legR = p.y > 0.1 ? 0.3 : 0; p.expr = 'happy'
+    }
+  } else if (sh === 'walk') {
+    [p.x, p.y, p.z] = NOOB_FIN; p.ry = 0
+    const k = seg(t, EV.walkStart, EV.walkEnd)
+    p.expr = k > 0.25 ? 'shock' : 'happy'
+    p.armL = k > 0.25 ? [-0.3, 0.9] : [0, 0.25]; p.armR = k > 0.25 ? [-0.3, -0.9] : [0, -0.25]
+    p.head = [0, -0.25 * (1 - k), 0]; p.sq = 1 + breathe
+  } else if (sh === 'reveal') {
+    [p.x, p.y, p.z] = NOOB_FIN; p.ry = -0.75; p.expr = 'normal'; p.sq = 1 + breathe
+    p.armL = [0, 0.1]; p.armR = [0, -0.1]
+    const n5 = L('n5')
+    if (t >= EV.shock) { // jump in surprise
+      const k = seg(t, EV.shock, EV.shock + 0.35)
+      p.y = 0.7 * Math.sin(k * Math.PI); p.armL = [-0.3, 1.5]; p.armR = [-0.3, -1.5]; p.expr = 'shock'
+      p.head = [0, 0, Math.sin(t * 40) * 0.05 * (1 - k)]
+    }
+    if (t >= n5.start) { // "okay, my turn" -> walk to the edge
+      const kt = seg(t, n5.start, n5.start + 0.25)
+      p.ry = lerp(-0.75, 0, smooth(kt)); p.expr = 'determined'; p.armL = [0.2, 0.2]; p.armR = [0.2, -0.2]; p.y = 0
+      const kw = seg(t, n5.start + 0.25, EV.step)
+      p.z = lerp(NOOB_FIN[2], -12.6, kw); p.x = lerp(NOOB_FIN[0], 0.9, kw)
+      if (kw > 0 && kw < 1) { const ph = Math.sin(t * 16); p.legL = ph * 0.6; p.legR = -ph * 0.6; p.armL = [-ph * 0.6, 0.1]; p.armR = [ph * 0.6, -0.1] }
+    }
+    if (t >= EV.step) { // step off into lava
+      const k = seg(t, EV.step, EV.sink)
+      p.z = lerp(-12.6, -11.4, k); p.y = lerp(0, LAVA_Y, k * k) + 0.5 * Math.sin(k * Math.PI)
+      p.expr = 'happy'; p.armL = [-2.6, 0.4]; p.armR = [-2.6, -0.4]; p.legL = -0.4; p.legR = 0.2
+    }
+    if (t >= EV.sink) {
+      const k = seg(t, EV.sink, EV.breakT)
+      p.y = LAVA_Y - 0.55 * smooth(k); p.z = -11.4
+      p.burnt = smooth(seg(t, EV.burn, EV.burn + 0.35)); p.expr = t >= EV.burn + 0.15 ? 'burnt' : 'happy'
+      p.tilt = Math.sin(t * 50) * 0.06 * k; p.armL = [-2.8 + Math.sin(t * 30) * 0.4, 0.5]; p.armR = [-2.8 - Math.sin(t * 30) * 0.4, -0.5]
+      p.legL = 0; p.legR = 0
+    }
+    if (t >= EV.breakT) { p.breakDt = t - EV.breakT; p.visible = p.breakDt < 0.8 }
+  } else { // end: respawn crying
+    [p.x, p.y, p.z] = NOOB_START; p.ry = Math.PI + 0.1
+    const k = seg(t, EV.respawn, EV.respawn + 0.25)
+    p.scale = Math.max(0.001, easeOutBack(k)); p.expr = 'cry'; p.talk = true
+    p.head = [0.12, Math.sin(t * 9) * 0.18, 0]; p.sq = 1 - 0.04 * Math.abs(Math.sin(t * 8))
+    p.armL = [0.1, 0.05]; p.armR = [0.1, -0.05]; p.lean = 0.12
+  }
+  return p
+}
+
+// ---------- pro animation ----------
+const crossed = (p) => { p.armL = [-1.35, -0.75]; p.armR = [-1.35, 0.75] }
+function proWalkPos(k) {
+  const z = lerp(PRO_START[2], PRO_FIN[2], k)
+  let x = -2.4
+  if (k < 0.12) x = lerp(PRO_START[0], -2.4, smooth(k / 0.12))
+  if (k > 0.86) x = lerp(-2.4, PRO_FIN[0], smooth((k - 0.86) / 0.14))
+  let y = 0
+  if (z < -2.3 && z > -12.6) y = LAVA_Y - 0.15
+  // short step down/up near the pad edges
+  if (z < -2.3 && z > -3.0) y = lerp(0, LAVA_Y - 0.15, (-2.3 - z) / 0.7)
+  if (z < -11.9 && z > -12.6) y = lerp(LAVA_Y - 0.15, 0, (-11.9 - z) / 0.7)
+  return [x, y, z]
+}
+function proPose(t) {
+  const p = defPose(), sh = TL.shots[shotAt(t)].name
+  p.talk = talking('pro', t); p.sq = 1 + Math.sin(t * 2.5) * 0.02
+  if (sh === 'hook' || sh === 'pro' || sh === 'run') {
+    [p.x, p.y, p.z] = PRO_START; p.ry = Math.PI; crossed(p); p.expr = 'deadpan'
+    p.head = [0, 0, sh === 'pro' ? 0.12 : 0]
+  } else if (sh === 'walk') {
+    if (t < EV.walkStart) {
+      [p.x, p.y, p.z] = PRO_START; p.expr = 'cool'
+      p.armL = [-1.35, -0.75]; p.armR = [-2.2 + Math.sin(t * 6) * 0.15, -0.3] // finger point up
+      const k = seg(t, EV.walkStart - 0.25, EV.walkStart); p.ry = lerp(-0.66, -Math.PI, k)
+    } else {
+      const k = seg(t, EV.walkStart, EV.walkEnd)
+      ;[p.x, p.y, p.z] = proWalkPos(k); p.ry = -Math.PI; p.expr = 'cool'
+      const ph = Math.sin((t - EV.walkStart) * 13)
+      if (k < 1) { p.legL = ph * 0.7; p.legR = -ph * 0.7; p.armL = [-ph * 0.5, 0.1]; p.armR = [ph * 0.5, -0.1]; p.tilt = ph * 0.05 }
+      if (k > 0.9) p.ry = lerp(-Math.PI, -2 * Math.PI + 0.75, seg(k, 0.9, 1))
+    }
+  } else if (sh === 'reveal') {
+    [p.x, p.y, p.z] = PRO_FIN; p.ry = 0.75; p.expr = 'cool'
+    const p3 = L('p3')
+    if (t <= p3.end + 0.2) { const k = smooth(seg(t, p3.start, p3.start + 0.25)); p.armL = [-0.5 * k, 0.9 * k]; p.armR = [-0.5 * k, -0.9 * k]; p.head = [0, 0, 0.15 * k] }
+    else crossed(p)
+    if (t > EV.shock + 0.3) p.expr = 'deadpan'
+    if (t > EV.burn) { p.expr = 'awkward'; p.armL = [0, 0.1]; p.armR = [-2.7, 0.5]; p.head = [0.1, 0, -0.1] }
+  } else { p.visible = false }
+  return p
+}
+
+// ---------- camera ----------
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z)
+function cam(t, np) {
+  const i = shotAt(t), s = TL.shots[i], k = seg(t, s.start, s.end)
+  let pos, look, fov = 50
+  if (s.name === 'hook') {
+    const e = easeOut(seg(t, 0, 0.6))
+    pos = V3(lerp(1.8, 1.2, e), lerp(2.8, 2.5, e), lerp(-9.5, -6.2, e) - k * 0.4); look = V3(0.3, 1.75, -1.4)
+  } else if (s.name === 'pro') {
+    pos = V3(-1.85, 2.4, lerp(-2.6, -2.2, k)); look = V3(-1.3, 2.05, 0.6); fov = 50
+  } else if (s.name === 'run') {
+    const z = np.z
+    pos = V3(2.8, 4.6 + np.y * 0.5, z + 9); look = V3(0, 1.3 + np.y * 0.6, z - 2.2)
+    if (t > EV.wobbleEnd) { const kk = smooth(seg(t, EV.wobbleEnd, EV.wobbleEnd + 0.4)); pos.lerp(V3(1.6, 2.6, -8.4), kk); look.lerp(V3(0, 1.6, -13.2), kk) }
+  } else if (s.name === 'walk') {
+    if (t < EV.walkStart) { pos = V3(-4.4, 2.9, 4.6); look = V3(-1.4, 1.8, -0.4) }
+    else {
+      const pp = proWalkPos(seg(t, EV.walkStart, EV.walkEnd))
+      const kk = smooth(seg(t, EV.walkStart, EV.walkStart + 0.4))
+      pos = V3(-4.4, 2.9, 4.6).lerp(V3(-8.6, 3.8, pp[2] + 5.0), kk)
+      look = V3(-1.4, 1.8, -0.4).lerp(V3(pp[0] + 1.4, 1.1, pp[2] - 3.2), kk)
+    }
+  } else if (s.name === 'reveal') {
+    pos = V3(-0.05, 2.5, -6.7); look = V3(-0.05, 1.7, -13.5)
+    if (t > EV.shock) { const kk = easeOut(seg(t, EV.shock, EV.shock + 0.25)); pos.lerp(V3(0.9, 2.6, -9.6), kk); look.lerp(V3(0.95, 2.75, -13.5), kk) }
+    const n5 = L('n5')
+    if (t > n5.start + 0.2) { const kk = smooth(seg(t, n5.start + 0.2, EV.step)); pos.lerp(V3(1.7, 3.0, -5.6), kk); look.lerp(V3(0.9, 1.1, -11.9), kk) }
+  } else {
+    pos = V3(0.6, 2.5, lerp(-6.0, -5.5, k)); look = V3(0.4, 2.05, -1.4)
+  }
+  // shakes
+  let sh = 0
+  if (t < 0.35) sh = 0.12 * (1 - t / 0.35)
+  if (t > EV.burn && t < EV.breakT + 0.4) sh = 0.05
+  if (t > EV.breakT && t < EV.breakT + 0.3) sh = 0.18 * (1 - (t - EV.breakT) / 0.3)
+  if (t > EV.counter101 && t < EV.counter101 + 0.25) sh = 0.08
+  pos.x += Math.sin(t * 91) * sh; pos.y += Math.sin(t * 77 + 1) * sh
+  camera.fov = fov; camera.updateProjectionMatrix()
+  camera.position.copy(pos); camera.lookAt(look)
+}
+
+// ---------- overlay ----------
+const capEl = document.getElementById('cap'), whoEl = document.getElementById('who'), ctr = document.getElementById('counter'), ctext = document.getElementById('ctext'), flash = document.getElementById('flash')
+const COL = { noob: '#ffe14d', pro: '#ff5a5a' }, NAME = { noob: 'NOOB', pro: 'PRO' }
+function overlay(t) {
+  const l = TL.lines.find((l, i) => {
+    const nx = TL.lines[i + 1], shEnd = TL.shots[shotAt(l.start)].end
+    const until = Math.min(l.end + 0.35, nx ? nx.start - 0.06 : 99, shEnd - 0.02)
+    return t >= l.start - 0.05 && t <= until })
+  if (l) {
+    const k = seg(t, l.start - 0.05, l.start + 0.12)
+    capEl.textContent = l.text.toUpperCase(); capEl.style.color = COL[l.who]
+    capEl.style.transform = `scale(${(0.6 + 0.4 * easeOutBack(k)).toFixed(3)})`; capEl.style.opacity = 1
+    whoEl.textContent = NAME[l.who]; whoEl.style.color = COL[l.who]; whoEl.style.opacity = 1
+  } else { capEl.style.opacity = 0; whoEl.style.opacity = 0 }
+  // counter
+  let txt = 'ATTEMPT #100', t0 = 0
+  if (t >= EV.counter101) { txt = 'ATTEMPT #101'; t0 = EV.counter101 }
+  ctext.textContent = txt
+  const k = seg(t, t0, t0 + 0.22)
+  const sc = t0 === 0 ? lerp(1.18, 1.05, easeOut(k)) - 0.05 * seg(t, 0.6, 1.2) : lerp(1.8, 1, easeOut(k))
+  ctr.style.transform = `scale(${sc.toFixed(3)}) rotate(-6deg)`
+  ctr.style.opacity = 1
+  // white flash on respawn
+  flash.style.opacity = (t >= EV.respawn && t < EV.respawn + 0.18) ? (1 - (t - EV.respawn) / 0.18) * 0.8 : 0
+}
+
+// ---------- render ----------
+window.render = function (t) {
+  t = Math.min(t, TL.total - 0.001)
+  lavaMat.uniforms.time.value = t
+  const np = noobPose(t), pp = proPose(t)
+  applyPose(noob, np, t); applyPose(pro, pp, t)
+  // bubbles
+  for (const b of bubbles) { const u = b.userData, ph = ((t + u.ph) % u.per) / u.per; b.position.set(u.x, LAVA_Y - 0.1 + ph * 0.15, u.z); b.scale.setScalar(u.r * (ph < 0.85 ? ph / 0.85 : 0.01)) }
+  clouds.forEach((c, i) => c.position.set(c.userData.x + t * 0.4, c.userData.y, c.userData.z))
+  floaters.forEach((f, i) => { f.position.y += 0; f.rotation.set(t * 0.6 + i, t * 0.8 + i, 0) })
+  flag.rotation.y = Math.sin(t * 3) * 0.15
+  // smoke from burning noob
+  smoke.forEach((m, i) => {
+    const st = EV.burn + (i / smoke.length) * (EV.breakT + 0.4 - EV.burn), d = t - st
+    const big = i > 18 && t > EV.breakT
+    if (d < 0 || d > 1.0 || t < EV.burn) { m.visible = false; return }
+    m.visible = true
+    const a = hash(i) * 6.28
+    m.position.set(np.x + Math.cos(a) * (0.3 + d * (big ? 1.6 : 0.4)), LAVA_Y + 0.6 + d * 2.4, -11.4 + Math.sin(a) * (0.3 + d * 0.5))
+    m.scale.setScalar((big ? 0.55 : 0.35) + d * 0.4); m.rotation.set(d * 2 + i, d * 3, 0); m.material.opacity = 0.85 * (1 - d)
+  })
+  // lava splash when noob drops in
+  splash.forEach((m, i) => {
+    const d = t - EV.sink
+    if (d < 0 || d > 0.7) { m.visible = false; return }
+    m.visible = true; const a = (i / splash.length) * 6.28, r = 0.4 + d * 2.2
+    m.position.set(0.9 + Math.cos(a) * r, LAVA_Y + 3.2 * d - 6 * d * d + 0.1, -11.4 + Math.sin(a) * r)
+  })
+  // respawn sparkles
+  sparks.forEach((m, i) => {
+    const d = t - EV.respawn
+    if (d < 0 || d > 0.7) { m.visible = false; return }
+    m.visible = true; const a = (i / sparks.length) * 6.28, r = 0.6 + d * 2.0
+    m.position.set(NOOB_START[0] + Math.cos(a) * r, 0.3 + d * 3 + (i % 3) * 0.5, NOOB_START[2] + Math.sin(a) * r)
+    m.rotation.set(t * 5, t * 4, 0); m.scale.setScalar(1.6 * (1 - d / 0.7))
+  })
+  // lights follow action
+  const focus = TL.shots[shotAt(t)].name === 'walk' ? pp : np
+  sun.position.set(focus.x + 8, 18, focus.z + 10); sun.target.position.set(focus.x, 0, focus.z)
+  lavaGlow.position.set(np.x, LAVA_Y + 1.2, np.z + 1)
+  lavaGlow.intensity = 0.7 + (t > EV.sink && t < EV.breakT ? 1.5 : 0)
+  cam(t, np)
+  overlay(t)
+  renderer.render(scene, camera)
+}
+window.render(0)
+</script>
+</body>
+</html>
