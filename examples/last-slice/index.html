@@ -1,0 +1,790 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>The Last Slice</title>
+<style>html,body{margin:0;padding:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script>
+// ============================================================================================
+// The Last Slice — stickman Short. window.render(t) draws the whole frame for time t (seconds).
+// Deterministic: no timers, no Math.random. Lines "boil" 8 times a second via a seeded hash.
+// ============================================================================================
+const TL = window.TIMELINE
+const W = 1080, H = 1920
+const cv = document.getElementById('c'), ctx = cv.getContext('2d')
+const INK = '#1c1a22', PAPER = '#f6f0e2', HEAD = '#fffaf0'
+const RED = '#e2372b', PURPLE = '#8d4bd0', YELLOW = '#ffd21f'
+let SEED = 0, BOIL = 0, ZOOM = 1, T = 0
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x))
+const lerp = (a, b, k) => a + (b - a) * k
+const sm = (k) => { k = clamp(k); return k * k * (3 - 2 * k) }
+const outCubic = (k) => 1 - Math.pow(1 - clamp(k), 3)
+const outBack = (k) => { k = clamp(k); const c = 1.9; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2) }
+const prog = (t, a, b) => clamp((t - a) / (b - a))
+function rnd(a, b = 0, c = 0) { const x = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return x - Math.floor(x) }
+const shake = (amp, k = 1) => [amp * (rnd(Math.floor(T * 30), 3 * k) - 0.5) * 2, amp * (rnd(Math.floor(T * 30), 7 * k) - 0.5) * 2]
+
+// ---------- hand-drawn primitives (world units) ----------
+function path(pts, close) {
+  const id = ++SEED, a = 1.7 / ZOOM
+  ctx.beginPath()
+  pts.forEach((p, i) => {
+    const x = p[0] + (rnd(id, i, BOIL) - 0.5) * 2 * a, y = p[1] + (rnd(id, i + 97, BOIL) - 0.5) * 2 * a
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
+  })
+  if (close) ctx.closePath()
+}
+function shape(pts, o = {}) {
+  path(pts, o.close !== false)
+  if (o.fill) { ctx.fillStyle = o.fill; ctx.fill() }
+  if (o.lw !== 0) { ctx.strokeStyle = o.stroke || INK; ctx.lineWidth = o.lw || 10; ctx.stroke() }
+}
+function polyline(pts, lw, col) { shape(pts, { close: false, lw, stroke: col }) }
+function seg(x1, y1, x2, y2, lw, col) {
+  const pts = []; for (let i = 0; i <= 3; i++) pts.push([lerp(x1, x2, i / 3), lerp(y1, y2, i / 3)])
+  polyline(pts, lw, col)
+}
+function ell(cx, cy, rx, ry, rot = 0, n = 26) {
+  const pts = []
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, x = Math.cos(a) * rx, y = Math.sin(a) * ry
+    pts.push([cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)])
+  }
+  return pts
+}
+const circle = (cx, cy, r, o) => shape(ell(cx, cy, r, r, 0, Math.max(14, Math.min(40, Math.round(r / 4)))), o)
+const rectP = (x, y, w, h) => [[x, y], [x + w / 2, y], [x + w, y], [x + w, y + h / 2], [x + w, y + h], [x + w / 2, y + h], [x, y + h], [x, y + h / 2]]
+const rect = (x, y, w, h, o) => shape(rectP(x, y, w, h), o)
+function dot(x, y, r, col = INK) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill() }
+function arcPts(cx, cy, r, a0, a1, n = 12) { const p = []; for (let i = 0; i <= n; i++) { const a = lerp(a0, a1, i / n); p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]) } return p }
+function label(txt, x, y, size, fill, o = {}) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(o.rot || 0); ctx.scale(o.sc || 1, o.sc || 1)
+  ctx.font = `900 ${size}px "Arial Black", "Helvetica Neue", Arial, sans-serif`
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'
+  if (o.stroke !== false) { ctx.strokeStyle = o.strokeCol || INK; ctx.lineWidth = o.lw || size * 0.18; ctx.strokeText(txt, 0, 0) }
+  ctx.fillStyle = fill; ctx.fillText(txt, 0, 0); ctx.restore()
+}
+function burst(x, y, r, n, col, sc = 1) { // jagged comic burst
+  const pts = []
+  for (let i = 0; i < n * 2; i++) { const a = (i / (n * 2)) * Math.PI * 2, rr = (i % 2 ? 0.62 : 1) * r * (0.9 + 0.2 * rnd(i, n)); pts.push([x + Math.cos(a) * rr * sc, y + Math.sin(a) * rr * 0.8 * sc]) }
+  shape(pts, { fill: col, lw: 10 })
+}
+function rays(cx, cy, n, col, rot = 0, r = 2600) { // speed-line sunburst background
+  ctx.fillStyle = col
+  for (let i = 0; i < n; i++) {
+    const a = rot + (i / n) * Math.PI * 2, w = Math.PI / n * 0.55
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a - w) * r, cy + Math.sin(a - w) * r); ctx.lineTo(cx + Math.cos(a + w) * r, cy + Math.sin(a + w) * r); ctx.fill()
+  }
+}
+
+// ---------- props ----------
+function slice(x, y, sz, rot = 0, bites = 0) { // pizza slice, tip pointing down (local +y)
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot)
+  const w = sz * 0.62, h = sz
+  shape([[-w, -h * 0.45], [0, -h * 0.5], [w, -h * 0.45], [w * 0.5, h * 0.05], [0, h * 0.5], [-w * 0.5, h * 0.05]], { fill: '#f6c445', lw: sz * 0.07 })
+  shape([[-w * 1.05, -h * 0.47], [0, -h * 0.6], [w * 1.05, -h * 0.47], [w * 0.95, -h * 0.33], [0, -h * 0.43], [-w * 0.95, -h * 0.33]], { fill: '#c98a3a', lw: sz * 0.07 })
+  circle(-w * 0.35, -h * 0.18, sz * 0.11, { fill: '#d23f2a', lw: sz * 0.04 })
+  circle(w * 0.3, -h * 0.12, sz * 0.1, { fill: '#d23f2a', lw: sz * 0.04 })
+  circle(0, h * 0.15, sz * 0.09, { fill: '#d23f2a', lw: sz * 0.04 })
+  for (let b = 0; b < bites; b++) { // bites eaten from the tip: paper-coloured bumps
+    const by = h * (0.5 - 0.28 * b)
+    for (let k = -1; k <= 1; k++) dot(k * sz * 0.16, by - sz * 0.04, sz * 0.14, ctx.__bg || HEAD)
+  }
+  ctx.restore()
+}
+function pizzaBox(x, y, w, open = 0, empty = true) {
+  const h = w * 0.22
+  rect(x - w / 2, y - h, w, h, { fill: '#e7cf9f', lw: 10 })
+  if (open > 0) {
+    shape([[x - w / 2, y - h], [x + w / 2, y - h], [x + w / 2 - w * 0.05, y - h - w * 0.75 * open], [x - w / 2 + w * 0.05, y - h - w * 0.75 * open]], { fill: '#f1dfb8', lw: 10 })
+    if (empty) for (let i = 0; i < 6; i++) dot(x - w * 0.3 + rnd(i, 4) * w * 0.6, y - h - 4 - rnd(i, 5) * 10, 5, '#c98a3a')
+  } else {
+    circle(x, y - h * 0.5, h * 0.28, { fill: '#d23f2a', lw: 6 })
+  }
+}
+function pan(x, y, r, rot = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot)
+  rect(r * 0.85, -r * 0.12, r * 1.2, r * 0.24, { fill: '#5b4a3a', lw: 9 })
+  circle(0, 0, r, { fill: '#9aa4ae', lw: 11 })
+  circle(0, 0, r * 0.72, { fill: '#7d8893', lw: 6 })
+  ctx.restore()
+}
+function zzz(x, y, size, t, alpha = 1, n = 3) {
+  ctx.save(); ctx.globalAlpha = alpha
+  for (let i = 0; i < n; i++) {
+    const k = ((t * 0.7 + i / n) % 1)
+    ctx.globalAlpha = alpha * Math.sin(k * Math.PI)
+    label('Z', x + k * size * 1.6 + Math.sin(k * 6 + i) * size * 0.2, y - k * size * 2.6, size * (0.6 + k * 0.7), '#ffffff', { lw: size * 0.16, rot: -0.2 })
+  }
+  ctx.restore()
+}
+function phone(x, y, w, rot, t) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot)
+  const h = w * 1.9
+  rect(-w / 2, -h / 2, w, h, { fill: '#2a2833', lw: w * 0.05 })
+  rect(-w / 2 + w * 0.08, -h / 2 + w * 0.12, w * 0.84, h - w * 0.24, { fill: '#cfe9ff', lw: 0 })
+  // play icon + waveform + file name
+  shape([[-w * 0.13, -h * 0.28], [w * 0.17, -h * 0.2], [-w * 0.13, -h * 0.12]], { fill: '#2a2833', lw: w * 0.02 })
+  for (let i = 0; i < 9; i++) {
+    const bh = (0.25 + 0.75 * Math.abs(Math.sin(t * 9 + i * 1.7))) * w * 0.32
+    ctx.fillStyle = '#5a6cff'; ctx.fillRect(-w * 0.36 + i * w * 0.085, h * 0.02 - bh / 2, w * 0.05, bh)
+  }
+  ctx.fillStyle = '#1c1a22'; ctx.textAlign = 'center'; ctx.font = `900 ${w * 0.13}px "Arial Black", Arial, sans-serif`
+  ctx.fillText('snoring.mp3', 0, h * 0.27)
+  ctx.font = `700 ${w * 0.09}px Arial, sans-serif`; ctx.fillText('loop: ON', 0, h * 0.36)
+  ctx.restore()
+}
+
+// ---------- stick figures ----------
+const BASE = { lean: 0, head: 0, a1s: -0.3, a1e: -0.25, a2s: 0.3, a2e: 0.25, l1h: -0.12, l1k: 0, l2h: 0.12, l2k: 0 }
+function poseAt(keys, t) { // keys: [[time, pose, ease?]...] -> interpolated pose (fields missing = BASE)
+  const P = (k) => Object.assign({}, BASE, k)
+  if (t <= keys[0][0]) return P(keys[0][1])
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [ta, pa] = keys[i], [tb, pb, ez] = keys[i + 1]
+    if (t <= tb) {
+      const k = (ez || sm)((t - ta) / (tb - ta)), A = P(pa), B = P(pb), o = {}
+      for (const f in A) o[f] = lerp(A[f], B[f], k)
+      return o
+    }
+  }
+  return P(keys[keys.length - 1][1])
+}
+// o: x,y = hip; s = scale; f = facing (1 right / -1 left); kind 'me'|'mum'; pose; face; rot; sq (squash);
+//    look (-1..1 face direction); hold1/hold2 (cb(x,y,angle) in figure space); armsFront; noLegs
+function figure(o) {
+  const s = o.s, f = o.f || 1, p = Object.assign({}, BASE, o.pose || {})
+  const lw = o.lw || (7 * Math.sqrt(s) + 6), R = 58 * s
+  ctx.save(); ctx.translate(o.x, o.y)
+  if (o.rot) ctx.rotate(o.rot)
+  if (o.sq) ctx.scale(1 + o.sq, 1 - o.sq)
+  const D = (a, l) => [f * Math.sin(a) * l, Math.cos(a) * l]
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1]]
+  const hip = [0, 0], neck = D(Math.PI - p.lean, 110 * s)
+  const hc = add(neck, D(Math.PI - p.lean - p.head, 74 * s))
+  const sh = [lerp(neck[0], hip[0], 0.1), lerp(neck[1], hip[1], 0.1)]
+  const am = o.armS || 1
+  const e1 = add(sh, D(p.a1s + p.lean, 62 * s * am)), h1 = add(e1, D(p.a1s + p.lean + p.a1e, 58 * s * am))
+  const e2 = add(sh, D(p.a2s + p.lean, 62 * s * am)), h2 = add(e2, D(p.a2s + p.lean + p.a2e, 58 * s * am))
+  const k1 = D(p.l1h, 72 * s), f1 = add(k1, D(p.l1h + p.l1k, 70 * s))
+  const k2 = D(p.l2h, 72 * s), f2 = add(k2, D(p.l2h + p.l2k, 70 * s))
+  const arm = (e, h, which) => { polyline([sh, e, h], lw); dot(h[0], h[1], lw * 0.75); const cb = which === 1 ? o.hold1 : o.hold2; if (cb) cb(h[0], h[1], Math.atan2(h[1] - e[1], h[0] - e[0])) }
+  if (!o.armsFront) arm(e1, h1, 1)
+  if (!o.noLegs) { polyline([hip, k1, f1], lw); polyline([hip, k2, f2], lw) }
+  if (o.kind === 'mum') { // purple dressing gown
+    const ux = neck[0] - hip[0], uy = neck[1] - hip[1], ul = Math.hypot(ux, uy), px = -uy / ul, py = ux / ul
+    const gw = o.gw || 1
+    const m1 = [lerp(hip[0], k1[0], 0.95), lerp(hip[1], k1[1], 0.95)], m2 = [lerp(hip[0], k2[0], 0.95), lerp(hip[1], k2[1], 0.95)]
+    const A = [neck[0] + px * 0.3 * R * gw, neck[1] + py * 0.3 * R * gw], F = [neck[0] - px * 0.3 * R * gw, neck[1] - py * 0.3 * R * gw]
+    const B = [px * 0.6 * R * gw, py * 0.6 * R * gw], E = [-px * 0.6 * R * gw, -py * 0.6 * R * gw]
+    const d1 = m1[0] * px + m1[1] * py, d2 = m2[0] * px + m2[1] * py
+    const [ma, mb] = d1 > d2 ? [m1, m2] : [m2, m1]
+    shape([A, B, [ma[0] + px * 0.3 * R, ma[1] + py * 0.3 * R], [mb[0] - px * 0.3 * R, mb[1] - py * 0.3 * R], E, F], { fill: PURPLE, lw: lw * 0.8 })
+    seg(-px * 0.5 * R * gw + ux * 0.45, -py * 0.5 * R * gw + uy * 0.45, px * 0.5 * R * gw + ux * 0.45, py * 0.5 * R * gw + uy * 0.45, lw * 0.6)
+  } else polyline([hip, [lerp(hip[0], neck[0], 0.5), lerp(hip[1], neck[1], 0.5)], neck], lw)
+  if (!o.armsFront) arm(e2, h2, 2)
+  polyline([neck, [lerp(neck[0], hc[0], 0.4), lerp(neck[1], hc[1], 0.4)]], lw)
+  head(hc[0], hc[1], R, o.kind, o.face || {}, f, o.look ?? f * 0.5, lw, o.headRot || 0)
+  if (o.armsFront) { arm(e1, h1, 1); arm(e2, h2, 2) }
+  if (o.after) o.after({ hc, R, h1, h2, sh, hip })
+  ctx.restore()
+}
+function head(x, y, R, kind, e, f, look, lw, rot) {
+  ctx.save(); ctx.translate(x, y); if (rot) ctx.rotate(rot)
+  if (kind === 'mum') { circle(-f * 0.3 * R, -1.02 * R, 0.4 * R, { fill: PURPLE, lw: lw * 0.85 }) }
+  circle(0, 0, R, { fill: e.pale ? '#dfe7f4' : HEAD, lw })
+  if (kind === 'me') { // red cap, worn backwards
+    const cp = arcPts(0, 0, R * 1.05, Math.PI * 1.17, Math.PI * 1.83, 14)
+    shape([...cp, [R * 0.84, -R * 0.5], [-R * 0.84, -R * 0.5]], { fill: RED, lw: lw * 0.85 })
+    shape([[-f * 0.62 * R, -0.62 * R], [-f * 1.38 * R, -0.58 * R], [-f * 1.36 * R, -0.43 * R], [-f * 0.8 * R, -0.46 * R]], { fill: RED, lw: lw * 0.8 })
+    dot(0, -1.04 * R, lw * 0.6)
+  } else if (kind === 'mum') { // fringe strands
+    for (let i = 0; i < 4; i++) polyline(arcPts(-R * 0.15 + i * R * 0.18, -R * 1.25, R * 0.75, Math.PI * 0.45, Math.PI * 0.62, 5), lw * 0.55)
+  }
+  face(R, e, look, lw, kind)
+  ctx.restore()
+}
+function face(R, e, look, lw, kind) {
+  const lx = look * 0.22 * R, flw = Math.max(3, lw * 0.6)
+  const ey = -0.02 * R + (e.ey || 0) * R, ex = 0.33 * R, es = e.eyeS || 1
+  const px = (e.pupil ? e.pupil[0] : look * 0.4) * 0.09 * R, py = (e.pupil ? e.pupil[1] : 0) * 0.09 * R
+  const eyes = e.blink ? 'shut' : (e.eyes || 'dot')
+  for (const sgn of [-1, 1]) {
+    const cx = lx + sgn * ex, cy = ey
+    if (eyes === 'dot') dot(cx + px * 0.6, cy + py * 0.6, 0.1 * R * es)
+    else if (eyes === 'wide') { circle(cx, cy, 0.22 * R * es, { fill: '#fff', lw: flw }); dot(cx + px * 1.1, cy + py * 1.1, 0.085 * R * es) }
+    else if (eyes === 'squint') polyline([[cx - sgn * 0.13 * R, cy - 0.11 * R], [cx + sgn * 0.1 * R, cy], [cx - sgn * 0.13 * R, cy + 0.11 * R]], flw)
+    else if (eyes === 'happy') polyline(arcPts(cx, cy + 0.06 * R, 0.13 * R, Math.PI * 1.1, Math.PI * 1.9, 6), flw)
+    else if (eyes === 'shut') seg(cx - 0.13 * R, cy, cx + 0.13 * R, cy, flw)
+    else if (eyes === 'half') { ctx.save(); ctx.beginPath(); ctx.arc(cx + px * 0.6, cy + 0.02 * R, 0.11 * R * es, 0, Math.PI); ctx.fillStyle = INK; ctx.fill(); ctx.restore(); seg(cx - 0.16 * R, cy, cx + 0.16 * R, cy - sgn * 0.0 * R, flw) }
+    else if (eyes === 'x') { seg(cx - 0.11 * R, cy - 0.11 * R, cx + 0.11 * R, cy + 0.11 * R, flw); seg(cx - 0.11 * R, cy + 0.11 * R, cx + 0.11 * R, cy - 0.11 * R, flw) }
+    if (kind === 'mum' && (eyes === 'dot' || eyes === 'half' || eyes === 'wide')) { // lashes
+      const ox = cx + sgn * 0.12 * R
+      seg(ox, cy - 0.06 * R, ox + sgn * 0.1 * R, cy - 0.14 * R, flw * 0.7)
+    }
+    // eyebrows
+    if (e.brow !== undefined || e.browL !== undefined) {
+      const tilt = sgn < 0 ? (e.browL ?? e.brow ?? 0) : (e.browR ?? e.brow ?? 0)
+      const by = cy - 0.28 * R - (e.browY || 0) * 0.1 * R
+      const yl = by + (sgn < 0 ? -tilt : tilt) * 0.09 * R, yr = by + (sgn < 0 ? tilt : -tilt) * 0.09 * R
+      seg(cx - 0.15 * R, yl, cx + 0.15 * R, yr, flw * 1.05)
+    }
+  }
+  if (e.blush) for (const sgn of [-1, 1]) { ctx.save(); ctx.globalAlpha = 0.45 * e.blush; shape(ell(lx + sgn * 0.52 * R, 0.24 * R, 0.13 * R, 0.07 * R), { fill: '#ff6b6b', lw: 0 }); ctx.restore() }
+  // mouth
+  const mx = lx * 0.9, my = 0.42 * R + (e.my || 0) * R
+  const talk = e.talk || 0, m = e.mouth || 'smile'
+  if (talk > 0.06 && m !== 'chew' && m !== 'grin') {
+    const wide = m === 'scream' ? 1.25 : 1
+    shape(ell(mx, my + 0.02 * R, 0.16 * R * wide, (0.04 + talk * 0.17 * wide) * R), { fill: '#4a1418', lw: flw })
+    if (talk > 0.3) shape(ell(mx, my + (0.02 + talk * 0.1) * R, 0.08 * R, 0.04 * R), { fill: '#e2595b', lw: 0 })
+  } else if (m === 'smile') polyline(arcPts(mx, my - 0.15 * R, 0.24 * R, Math.PI * 0.2, Math.PI * 0.8, 8), flw)
+  else if (m === 'frown') polyline(arcPts(mx, my + 0.18 * R, 0.22 * R, Math.PI * 1.25, Math.PI * 1.75, 8), flw)
+  else if (m === 'flat') seg(mx - 0.16 * R, my, mx + 0.16 * R, my, flw)
+  else if (m === 'smirk') polyline([[mx - 0.17 * R, my + 0.03 * R], [mx, my + 0.03 * R], [mx + 0.15 * R, my - 0.06 * R], [mx + 0.2 * R, my - 0.1 * R]], flw)
+  else if (m === 'o') shape(ell(mx, my, 0.08 * R, 0.1 * R), { fill: '#4a1418', lw: flw })
+  else if (m === 'scream') { shape(ell(mx, my + 0.05 * R, 0.2 * R, 0.27 * R), { fill: '#4a1418', lw: flw }); shape(ell(mx, my + 0.22 * R, 0.1 * R, 0.06 * R), { fill: '#e2595b', lw: 0 }) }
+  else if (m === 'wobble') { const p = []; for (let i = 0; i <= 10; i++) p.push([mx - 0.2 * R + i * 0.04 * R, my + Math.sin(i * 1.9 + T * 20) * 0.035 * R]); polyline(p, flw) }
+  else if (m === 'grin') {
+    const top = [], bot = []
+    for (let i = 0; i <= 8; i++) { const k = i / 8, x = mx - 0.3 * R + k * 0.6 * R; top.push([x, my - 0.06 * R - Math.sin(k * Math.PI) * 0.03 * R]); bot.push([x, my - 0.06 * R + Math.sin(k * Math.PI) * (0.18 + talk * 0.14) * R]) }
+    shape([...top, ...bot.reverse()], { fill: '#4a1418', lw: flw })
+    shape([[mx - 0.26 * R, my - 0.05 * R], [mx + 0.26 * R, my - 0.05 * R], [mx + 0.22 * R, my + 0.04 * R], [mx - 0.22 * R, my + 0.04 * R]], { fill: '#fff', lw: flw * 0.6 })
+  } else if (m === 'grimace') {
+    rect(mx - 0.22 * R, my - 0.07 * R, 0.44 * R, 0.16 * R, { fill: '#fff', lw: flw })
+    for (let i = 1; i < 4; i++) seg(mx - 0.22 * R + i * 0.11 * R, my - 0.07 * R, mx - 0.22 * R + i * 0.11 * R, my + 0.09 * R, flw * 0.6)
+    seg(mx - 0.22 * R, my + 0.01 * R, mx + 0.22 * R, my + 0.01 * R, flw * 0.6)
+  } else if (m === 'chew') {
+    const k = Math.sin(T * 15)
+    if (talk > 0.06) shape(ell(mx, my, 0.14 * R, (0.05 + talk * 0.12) * R), { fill: '#4a1418', lw: flw })
+    else polyline([[mx - 0.17 * R, my], [mx - 0.06 * R, my + k * 0.05 * R], [mx + 0.06 * R, my - k * 0.05 * R], [mx + 0.17 * R, my]], flw)
+    for (const sgn of [-1, 1]) dot(mx + sgn * 0.27 * R, my - 0.02 * R + sgn * k * 0.02 * R, 0.035 * R, '#c98a3a') // crumbs
+  } else if (m === 'tongue') {
+    seg(mx - 0.18 * R, my, mx + 0.18 * R, my, flw)
+    shape([[mx + 0.02 * R, my], [mx + 0.16 * R, my], [mx + 0.16 * R, my + 0.16 * R], [mx + 0.09 * R, my + 0.22 * R], [mx + 0.02 * R, my + 0.16 * R]], { fill: '#e2595b', lw: flw * 0.8 })
+  }
+  if (e.sweat) for (let i = 0; i < Math.ceil(e.sweat * 3); i++) {
+    const sgn = i % 2 ? -1 : 1, fall = ((T * 1.3 + i * 0.37) % 1)
+    const sx = sgn * (0.78 + 0.08 * i) * R, sy = (-0.55 + fall * 0.6 + i * 0.12) * R, r = 0.09 * R
+    shape([[sx, sy - r * 2.2], [sx + r, sy], ...arcPts(sx, sy, r, 0, Math.PI, 6), [sx - r, sy]], { fill: '#8fd3ff', lw: flw * 0.7 })
+  }
+  if (e.mark) { // ! or ? popping over the head
+    const k = outBack(prog(T, e.markT || 0, (e.markT || 0) + 0.22))
+    if (k > 0) label(e.mark, 0.85 * R, -1.25 * R, 0.9 * R * k, YELLOW, { rot: 0.18, lw: 0.14 * R })
+  }
+}
+// talking mouth openness for a speaker at the current time
+function talk(who) {
+  for (const l of TL.lines) if (l.speaker === who && T >= l.start && T < l.end) {
+    const env = sm(prog(T, l.start, l.start + 0.05)) * sm(prog(T, l.end, l.end - 0.05))
+    return env * (0.25 + 0.75 * Math.abs(Math.sin(T * 17 + Math.sin(T * 7) * 1.5)))
+  }
+  return 0
+}
+const evT = (sh, name, n = 0) => (TL.events.filter((e) => e.shot === sh.i && e.name === name)[n] || { t: sh.start }).t
+
+// ---------- places ----------
+const WASH = { warm: '#ffd9a3', night: '#9fb1ea', hall: '#c7b4ea', dark: '#8f9cc4', lit: '#ffe49a', shock: '#ffcf8a' }
+function floorLine(y, x0 = -800, x1 = 1900) { rect(x0, y, x1 - x0, 1400, { fill: '#e9dcc4', lw: 12 }) }
+function bedroomSet() {
+  rect(-600, -400, 2300, 2700, { fill: '#e8e2f3', lw: 0 })
+  floorLine(1500)
+  rect(120, 300, 360, 400, { fill: '#2b3466', lw: 14 }); seg(300, 300, 300, 700, 10); seg(120, 500, 480, 500, 10)
+  circle(220, 400, 45, { fill: '#fff4b8', lw: 8 }); dot(240, 388, 40, '#2b3466')
+  for (let i = 0; i < 5; i++) dot(330 + rnd(i, 1) * 130, 330 + rnd(i, 2) * 150, 5, '#fff4b8')
+  // bed
+  rect(150, 1300, 700, 200, { fill: '#a9744a', lw: 14 }); rect(130, 1120, 40, 380, { fill: '#a9744a', lw: 12 })
+  rect(170, 1240, 680, 70, { fill: '#ffffff', lw: 12 })
+  // nightstand + clock
+  rect(880, 1300, 170, 200, { fill: '#a9744a', lw: 12 })
+  rect(895, 1200, 140, 100, { fill: '#25232c', lw: 12 })
+  label('3:00', 965, 1252, 54, '#ff4d3a', { stroke: false })
+}
+function blanket() { shape([[330, 1225], [560, 1210], [860, 1230], [870, 1330], [330, 1340]], { fill: '#4aa395', lw: 13 }); seg(380, 1270, 820, 1275, 7, '#2e7a6e') }
+function hallSet(t) {
+  rect(-800, -400, 2800, 2700, { fill: '#e7e0f0', lw: 0 })
+  floorLine(1450)
+  rect(-300, 560, 220, 260, { fill: '#f3d27b', lw: 12 }); circle(-190, 690, 60, { fill: '#9ad0b0', lw: 8 })
+  rect(1080, 600, 240, 200, { fill: '#f19b9b', lw: 12 })
+  // Mum's door
+  rect(360, 760, 360, 700, { fill: '#a26f45', lw: 14 }); rect(330, 730, 420, 30, { fill: '#8b5a33', lw: 10 })
+  rect(400, 820, 280, 230, { fill: '#b98258', lw: 8 }); rect(400, 1110, 280, 280, { fill: '#b98258', lw: 8 })
+  circle(680, 1120, 16, { fill: '#ffd24a', lw: 7 })
+  ctx.save(); ctx.translate(540, 930); ctx.rotate(-0.06)
+  rect(-150, -70, 300, 140, { fill: '#fff8e6', lw: 9 })
+  label('BEWARE', 0, -28, 46, '#d4261c', { stroke: false }); label('OF MUM', 0, 28, 46, '#1c1a22', { stroke: false })
+  ctx.restore()
+}
+function stairsSet() {
+  rect(-800, -400, 2800, 2700, { fill: '#e7e0f0', lw: 0 })
+  const pts = [[-200, 700]]
+  for (let k = 0; k < 9; k++) { const x = 60 + k * 150, y = 700 + k * 110; pts.push([x, y], [x + 150, y]); }
+  pts.push([60 + 9 * 150, 700 + 9 * 110], [1400, 2400], [-200, 2400])
+  // build staircase polygon: step tops
+  const st = [[-300, 700]]
+  for (let k = 0; k < 10; k++) { const x = 60 + k * 150, y = 700 + k * 110; st.push([x, y - 110 + 110], [x, y + 0]) }
+  const poly = [[-300, 590]]
+  for (let k = 0; k < 10; k++) { const x = 60 + k * 150, y = 590 + k * 110; poly.push([x, y], [x, y + 110]) }
+  poly.push([1600, 590 + 10 * 110], [1600, 2600], [-300, 2600])
+  shape(poly, { fill: '#c99c6c', lw: 14 })
+  seg(-300, 300, 1300, 1400, 12, '#7a5a3a') // handrail
+  for (let k = 0; k < 9; k++) seg(60 + k * 150 + 75, 590 + k * 110 + 110, 60 + k * 150 + 75, 590 + k * 110 - 200 + 110, 8, '#7a5a3a')
+}
+function kitchenSet(lit) {
+  rect(-800, -400, 2800, 2700, { fill: lit ? '#fff4da' : '#dfe3ee', lw: 0 })
+  // tiles
+  for (let i = 0; i < 9; i++) seg(-400 + i * 230, 1500, -900 + i * 330, 2600, 6, '#cbb896')
+  floorLine(1500)
+  rect(-400, 1490, 1900, 10, { fill: INK, lw: 0 })
+  // window
+  rect(150, 360, 300, 300, { fill: lit ? '#3a4a86' : '#1f2650', lw: 12 }); seg(300, 360, 300, 660, 9); seg(150, 510, 450, 510, 9)
+  dot(390, 420, 26, '#fff4b8')
+}
+function fridge(x, y, w, h, open, light) {
+  rect(x, y, w, h, { fill: open > 0 ? '#fff6cc' : '#e8eef3', lw: 14 })
+  if (open > 0) {
+    for (let i = 1; i < 4; i++) seg(x + 10, y + (h * i) / 4, x + w - 10, y + (h * i) / 4, 9)
+    ctx.save(); ctx.globalAlpha = 0.6 * light; shape(rectP(x + 14, y + 14, w - 28, h - 28), { fill: '#ffffff', lw: 0 }); ctx.restore()
+    const dw = w * (0.25 + 0.75 * (1 - open)) // door swung out to the right, foreshortened
+    shape([[x + w, y], [x + w + dw, y - 40 * open], [x + w + dw, y + h + 40 * open], [x + w, y + h]], { fill: '#dfe6ec', lw: 14 })
+  } else {
+    seg(x, y + h * 0.32, x + w, y + h * 0.32, 10)
+    rect(x + 22, y + h * 0.1, 18, 120, { fill: '#9aa4ae', lw: 8 }); rect(x + 22, y + h * 0.42, 18, 200, { fill: '#9aa4ae', lw: 8 })
+  }
+}
+function lamp(x, y, on) {
+  seg(x, -400, x, y - 60, 8)
+  if (on) { ctx.save(); ctx.globalAlpha = 0.25; dot(x, y + 10, 160, '#fff3a6'); ctx.restore() }
+  shape([[x - 110, y + 10], [x - 40, y - 60], [x + 40, y - 60], [x + 110, y + 10]], { fill: on ? '#ffd451' : '#6a6f86', lw: 12 })
+  circle(x, y + 22, 26, { fill: on ? '#fffbe0' : '#8a8fa3', lw: 8 })
+}
+function table(x, y, w) {
+  rect(x - w / 2, y, w, 34, { fill: '#b07a4c', lw: 13 })
+  seg(x - w / 2 + 40, y + 34, x - w / 2 + 40, 1500, 13); seg(x + w / 2 - 40, y + 34, x + w / 2 - 40, 1500, 13)
+}
+
+// ---------- scenes ----------
+// each: wash, cam(lt, sh) -> {x,y,z,r}, draw(lt, sh), over?(lt, sh) in screen space, capY?
+const CU = (lt, sh, p) => p // placeholder
+const S = {}
+const heroCU = (o) => figure(Object.assign({ x: 540, y: 1680, s: 5.2, kind: 'me', f: 1, look: 0, armS: 0.62 }, o))
+const mumCU = (o) => figure(Object.assign({ x: 540, y: 1700, s: 5.0, kind: 'mum', f: -1, look: 0, gw: 1.5, armS: 0.62 }, o))
+
+S.cuHook = {
+  wash: 'warm', capY: 1450,
+  cam: (lt) => ({ x: 540, y: 760, z: lerp(1.3, 1.08, outCubic(prog(lt, 0, 0.35))) + lt * 0.03 }),
+  draw(lt, sh) {
+    rays(540, 720, 18, 'rgba(255,140,40,0.18)', lt * 0.15)
+    const l2 = sh.lines[1].start - sh.start
+    const shrug = outBack(prog(lt, l2 - 0.1, l2 + 0.15))
+    heroCU({
+      pose: { a1s: lerp(-0.35, -1.05, shrug), a1e: lerp(-0.3, -1.35, shrug), a2s: lerp(0.35, 1.05, shrug), a2e: lerp(0.3, 1.35, shrug) },
+      face: { eyes: 'wide', brow: lt < l2 ? -0.9 : 0.8, browY: lt < l2 ? 0.8 : 0, talk: talk('me'), mouth: 'flat', mark: lt < l2 ? '!' : '?!', markT: lt < l2 ? sh.start : sh.start + l2 },
+    })
+  },
+}
+S.bedroom = {
+  wash: 'night', capY: 1640,
+  cam: (lt, sh) => ({ x: lerp(560, 600, lt / 3), y: lerp(1050, 980, lt / 3), z: lerp(1.05, 1.28, sm(lt / 3)) }),
+  draw(lt, sh) {
+    bedroomSet()
+    const up = 0.12, l2 = sh.lines[1].start - sh.start
+    const lie = { lean: -1.45, head: -0.05, a1s: 0.1, a1e: 0.1, a2s: 0.0, a2e: 0.1 }
+    const pose = poseAt([[0, lie], [up, { ...lie, lean: -1.55 }], [up + 0.28, { lean: 0.15, a1s: -2.6, a1e: -0.3, a2s: 2.5, a2e: 0.3 }, outBack],
+      [0.9, { lean: 0.05, a1s: -0.5, a1e: -0.4, a2s: 0.6, a2e: 2.0 }], [l2, { lean: 0.0, a1s: -0.4, a1e: -0.3, a2s: 0.5, a2e: 2.1 }], [l2 + 0.3, { lean: -0.1, head: -0.15, a1s: -0.3, a1e: -0.3, a2s: 2.4, a2e: 0.4 }, outBack]], lt)
+    const awake = lt > up + 0.05
+    figure({ x: 520, y: 1260, s: 1.75, kind: 'me', f: 1, pose, noLegs: true, look: awake && lt > l2 ? 0.5 : 0.1,
+      face: awake ? { eyes: lt > l2 ? 'wide' : 'dot', eyeS: 1.3, brow: lt > l2 ? -0.6 : 0.3, browY: lt > l2 ? 0.6 : 0, talk: talk('me'), mouth: lt > l2 ? 'grin' : 'o', mark: '!', markT: sh.start + up + 0.1, sweat: 0 }
+        : { eyes: 'shut', mouth: 'o' } })
+    blanket()
+    if (!awake) zzz(380, 1000, 50, lt)
+    // stomach growl lines
+    if (lt > 0.8 && lt < l2) for (let i = 0; i < 3; i++) polyline([[640 + i * 22, 1180], [650 + i * 22, 1160], [640 + i * 22, 1140], [650 + i * 22, 1120]], 7)
+    // thought bubble with the last slice
+    const b = outBack(prog(lt, l2 - 0.05, l2 + 0.25))
+    if (b > 0) {
+      circle(660, 1040, 16 * b, { fill: '#fff', lw: 8 }); circle(700, 980, 26 * b, { fill: '#fff', lw: 9 })
+      shape(ell(800, 760, 210 * b, 170 * b), { fill: '#fff', lw: 12 })
+      ctx.save(); ctx.globalAlpha = 0.35; dot(800, 760, 130 * b, '#ffe066'); ctx.restore()
+      slice(800, 770, 190 * b, Math.sin(lt * 4) * 0.12)
+    }
+  },
+}
+S.cuGrin = {
+  wash: 'night', capY: 1450,
+  cam: (lt) => ({ x: 540, y: 780, z: 1.0 + 0.22 * outBack(prog(lt, 0.15, 0.45)) + lt * 0.02 }),
+  draw(lt, sh) {
+    rays(540, 720, 16, 'rgba(20,30,90,0.12)', -lt * 0.2)
+    const l2 = sh.lines[1].start - sh.start
+    const rub = Math.sin(lt * 26) * 0.12
+    const shh = outBack(prog(lt, l2 - 0.1, l2 + 0.15))
+    heroCU({
+      pose: { a1s: lerp(-0.9, -0.4, shh), a1e: lerp(3.45 + rub, -0.4, shh), a2s: lerp(0.9, 0.7, shh), a2e: lerp(-3.45 - rub, 2.3, shh) },
+      armsFront: true,
+      face: lt < l2 ? { eyes: 'half', brow: 1, talk: talk('me'), mouth: 'grin', look: 0 } : { eyes: 'dot', pupil: [-1, -0.2], brow: -0.4, browY: 0.5, talk: talk('me'), mouth: 'o' },
+      look: 0,
+    })
+  },
+}
+S.hallway = {
+  wash: 'hall', capY: 1690,
+  cam: (lt, sh) => { const D = sh.end - sh.start; return { x: lerp(470, 720, sm(lt / D)), y: 1040, z: 1.1 } },
+  draw(lt, sh) {
+    hallSet(lt)
+    zzz(700, 760, 70, lt, 1)
+    const D = sh.end - sh.start, x = lerp(-120, 1060, Math.pow(lt / D, 1.5))
+    const c = (lt / 0.55) * Math.PI * 2, s1 = Math.sin(c), up = Math.max(0, Math.sin(c))
+    const pose = { lean: 0.22, head: -0.05, a1s: 0.45, a1e: 1.9, a2s: 0.75, a2e: 1.8,
+      l1h: 0.2 + 0.9 * Math.max(0, s1), l1k: -0.3 - 1.4 * Math.max(0, s1), l2h: 0.2 + 0.9 * Math.max(0, -s1), l2k: -0.3 - 1.4 * Math.max(0, -s1) }
+    figure({ x, y: 1450 - 245 - 40 * up * 0, s: 1.75, kind: 'me', f: 1, pose, look: 0.3,
+      face: { eyes: 'wide', eyeS: 0.9, pupil: [0.2, 1], brow: -0.7, browY: 0.4, talk: talk('me') * 0.6, mouth: 'grimace', sweat: 0.6 } })
+  },
+}
+S.stairs = {
+  wash: 'hall', capY: 1650,
+  cam: (lt, sh) => { const ct = evT(sh, 'creak') - sh.start, k = prog(lt, ct, ct + 0.35), sk = shake(28 * (1 - k) * (lt > ct ? 1 : 0)); return { x: 520 + sk[0], y: 640 + sk[1], z: lerp(1.1, 1.3, outBack(prog(lt, ct, ct + 0.2))) } },
+  draw(lt, sh) {
+    stairsSet()
+    const ct = evT(sh, 'creak') - sh.start
+    const stepStart = { lean: 0.05, a1s: -0.3, a1e: -0.3, a2s: 0.3, a2e: 0.3, l1h: -0.1, l1k: 0, l2h: 0.05, l2k: 0 }
+    const reach = { lean: 0.12, a1s: -0.6, a1e: -0.4, a2s: 0.6, a2e: 0.5, l1h: -0.12, l1k: 0.05, l2h: 0.85, l2k: -0.4 }
+    const freeze = { lean: -0.05, head: 0.05, a1s: -2.3, a1e: -0.6, a2s: 2.2, a2e: 0.5, l1h: -0.12, l1k: 0.05, l2h: 0.7, l2k: -1.2 }
+    const pose = poseAt([[0, stepStart], [ct - 0.05, reach], [ct + 0.12, freeze, outBack]], lt)
+    const hop = lt > ct ? -30 * outBack(prog(lt, ct, ct + 0.15)) : 0
+    figure({ x: 430, y: 800 - 248 + hop, s: 1.8, kind: 'me', f: 1, pose, look: 0.5,
+      face: lt < ct ? { eyes: 'dot', pupil: [0.6, 1], brow: 0.2, talk: talk('me'), mouth: 'flat', sweat: 0.3 }
+        : { eyes: 'wide', eyeS: 1.4, brow: -1, browY: 1, talk: talk('me'), mouth: 'grimace', mark: '!', markT: sh.start + ct, sweat: 1 } })
+    if (lt > ct) {
+      const k = outBack(prog(lt, ct, ct + 0.18))
+      for (let i = 0; i < 3; i++) polyline([[560 + i * 30, 940], [575 + i * 30, 960], [560 + i * 30, 980]], 8)
+      burst(700, 380, 170, 11, '#fff3a8', k)
+      label('CREAK!', 700, 380, 64 * k, RED, { rot: -0.12, lw: 12 })
+    }
+  },
+}
+S.cuSweat = {
+  wash: 'hall', capY: 1450,
+  cam: (lt, sh) => { const l2 = sh.lines[1].start - sh.start, sk = shake(lt > l2 ? 6 : 0); return { x: 540 + sk[0], y: 780 + sk[1], z: 1.05 + lt * 0.12 } },
+  draw(lt, sh) {
+    rays(540, 720, 20, 'rgba(90,40,150,0.12)', lt * 0.1)
+    const st = sh.lines[0].start - sh.start + 0.45, l2 = sh.lines[1].start - sh.start
+    const fade = 1 - prog(lt, st - 0.3, st)
+    if (fade > 0) zzz(150, 360, 70, lt + 3, fade)
+    if (fade < 1) { ctx.save(); ctx.globalAlpha = 1 - fade; label('...?', 200, 300, 130, '#fff', { lw: 16 }); ctx.restore() }
+    const pale = lt > l2
+    heroCU({ pose: { a1s: -0.25, a1e: -0.2, a2s: 0.25, a2e: 0.2 }, look: -0.25,
+      face: { eyes: 'wide', eyeS: pale ? 1.25 : 1.1, pupil: [-1, -0.3], brow: -1, browY: 0.8, talk: talk('me') * 0.7, mouth: 'wobble', sweat: pale ? 1 : 0.7, pale } })
+    if (pale) { // heart stops
+      const k = outBack(prog(lt, l2, l2 + 0.2)), x = 860, y = 300
+      ctx.save(); ctx.translate(x, y); ctx.scale(k, k)
+      shape([[0, 60], [-80, -10], [-70, -60], [-35, -75], [0, -45], [35, -75], [70, -60], [80, -10]], { fill: lt > l2 + 0.45 ? '#9aa0ad' : RED, lw: 10 })
+      if (lt > l2 + 0.45) polyline([[0, -45], [-12, -10], [10, 10], [-4, 55]], 8)
+      ctx.restore()
+    }
+  },
+}
+S.cuPhew = {
+  wash: 'hall', capY: 1450,
+  cam: (lt) => ({ x: 540, y: 790, z: 1.16 - lt * 0.08 }),
+  draw(lt, sh) {
+    rays(540, 720, 20, 'rgba(90,40,150,0.1)', lt * 0.1)
+    zzz(150, 360, 70, lt + 1, sm(prog(lt, 0.1, 0.35)))
+    const ph = TL.events.find((e) => e.shot === sh.i && e.name === 'pop').t - sh.start
+    const rel = sm(prog(lt, ph - 0.1, ph + 0.3))
+    heroCU({ y: 1680 + rel * 40, pose: { lean: 0, head: rel * 0.12, a1s: -0.2, a1e: -0.15, a2s: 0.2, a2e: 0.15 }, look: 0,
+      face: { eyes: rel > 0.3 ? 'happy' : 'wide', pupil: [-1, -0.3], brow: rel > 0.3 ? -0.5 : -1, browY: rel > 0.3 ? 0.2 : 0.8, talk: talk('me'), mouth: rel > 0.5 ? 'smile' : 'wobble', sweat: 1 - rel } })
+    if (rel > 0) { // exhale puff
+      ctx.save(); ctx.globalAlpha = 1 - prog(lt, ph + 0.4, ph + 0.8)
+      for (let i = 0; i < 3; i++) circle(700 + i * 70 + rel * 120, 900 - i * 30, (40 + i * 15) * rel, { fill: '#fff', lw: 8 })
+      ctx.restore()
+    }
+  },
+}
+S.fridge = {
+  wash: 'dark', capY: 1650,
+  cam: (lt, sh) => { const op = 0.35; const sk = shake(lt > op && lt < op + 0.3 ? 10 : 0); return { x: lerp(560, 520, lt / 2) + sk[0], y: lerp(1050, 1000, lt / 2) + sk[1], z: lerp(1.05, 1.3, sm(lt / 2)) } },
+  draw(lt, sh) {
+    kitchenSet(false)
+    const op = 0.3, open = outBack(prog(lt, op, op + 0.25)), L = clamp(open)
+    fridge(600, 560, 360, 940, clamp(open, 0, 1.1), L)
+    if (L > 0) pizzaBox(780, 790, 210, 0)
+    const pose = poseAt([[0, { lean: 0.15, a1s: -0.3, a1e: -0.3, a2s: 1.4, a2e: 0.2, l1h: -0.2, l2h: 0.2 }],
+      [op, { lean: 0.05, a1s: -0.3, a1e: -0.3, a2s: 1.2, a2e: 0.2, l1h: -0.25, l2h: 0.2 }],
+      [op + 0.22, { lean: -0.38, head: -0.15, a1s: -1.4, a1e: -0.6, a2s: 2.7, a2e: 1.6, l1h: -0.45, l1k: 0.2, l2h: 0.35, l2k: -0.1 }, outBack]], lt)
+    figure({ x: 350, y: 1500 - 250, s: 1.8, kind: 'me', f: 1, pose, armsFront: true, look: 0.4,
+      face: lt < op + 0.05 ? { eyes: 'dot', brow: 0.6, talk: talk('me'), mouth: 'grin' } : { eyes: 'squint', brow: 1, talk: talk('me'), mouth: 'scream', sweat: 0.6 } })
+  },
+  over(lt) {
+    const L = clamp(outBack(prog(lt, 0.3, 0.55)))
+    if (L <= 0) return
+    ctx.save(); ctx.globalCompositeOperation = 'screen'
+    const g = ctx.createRadialGradient(780, 1000, 60, 780, 1000, 1200)
+    g.addColorStop(0, `rgba(255,250,200,${0.8 * L})`); g.addColorStop(0.4, `rgba(255,230,120,${0.3 * L})`); g.addColorStop(1, 'rgba(255,220,120,0)')
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H)
+    rays(780, 1000, 14, `rgba(255,240,170,${0.22 * L})`, lt * 0.6, 1800)
+    ctx.restore()
+  },
+}
+const PANS = [[220, 960, 62], [320, 990, 52], [420, 960, 66], [150, 1000, 46]]
+S.crash = {
+  wash: 'dark', capY: 1680,
+  cam: (lt, sh) => {
+    const th = evT(sh, 'crash') - sh.start, td = evT(sh, 'thud') - sh.start
+    let a = 0; if (lt > th) a = 26 * (1 - prog(lt, th, th + 0.5)); if (lt > td) a = Math.max(a, 30 * (1 - prog(lt, td, td + 0.35)))
+    const sk = shake(a); return { x: 470 + sk[0], y: 1080 + sk[1], z: lerp(1.08, 1.0, prog(lt, th, th + 0.2)) + (lt > td ? 0.12 * outBack(prog(lt, td, td + 0.2)) : 0) }
+  },
+  draw(lt, sh) {
+    kitchenSet(false)
+    const th = evT(sh, 'crash') - sh.start, td = evT(sh, 'thud') - sh.start
+    // pan rack
+    seg(100, 880, 480, 880, 12)
+    PANS.forEach(([px, py, r], i) => {
+      if (lt < th) { seg(px, 880, px, py - r, 6); pan(px, py, r, Math.PI / 2 + Math.sin(lt * 3 + i) * 0.04) }
+      else { // fly + bounce, simulated deterministically from the hit
+        let x = px, y = py, vx = -250 - 260 * rnd(i, 1) + i * 120, vy = -900 - 500 * rnd(i, 2), a = Math.PI / 2, va = (rnd(i, 3) - 0.5) * 22
+        const tt = lt - th, dt = 1 / 120
+        for (let s = 0; s < tt; s += dt) { vy += 3200 * dt; x += vx * dt; y += vy * dt; a += va * dt; if (y > 1500 - r * 0.3) { y = 1500 - r * 0.3; vy *= -0.45; vx *= 0.7; va *= 0.6 } }
+        pan(x, y, r, a)
+      }
+    })
+    fridge(620, 560, 360, 940, 1, 1)
+    const reach = { lean: 0.45, a1s: -0.6, a1e: 1.2, a2s: 1.55, a2e: 0.1, l1h: -0.25, l2h: 0.25, l2k: -0.1 }
+    const grab = { lean: 0.2, a1s: -0.5, a1e: 1.2, a2s: 0.9, a2e: 0.9, l1h: -0.25, l2h: 0.25 }
+    const elbow = { lean: 0.05, a1s: -2.1, a1e: 1.7, a2s: 0.9, a2e: 0.9, l1h: -0.3, l2h: 0.2 }
+    const jump = { lean: -0.1, head: -0.1, a1s: -2.6, a1e: -0.4, a2s: 2.0, a2e: 0.8, l1h: -0.5, l1k: 0.6, l2h: 0.6, l2k: -0.9 }
+    const slip = { lean: -0.2, a1s: -2.8, a1e: -0.3, a2s: 2.6, a2e: 0.3, l1h: 1.2, l1k: -0.2, l2h: 0.9, l2k: -0.3 }
+    const flat = { lean: 0, a1s: -2.9, a1e: 0, a2s: 2.9, a2e: 0, l1h: 0.1, l1k: 0, l2h: -0.1, l2k: 0 }
+    const pose = poseAt([[0, reach], [0.45, reach], [0.75, grab], [th - 0.12, grab], [th, elbow], [th + 0.15, jump, outBack], [td - 0.3, jump], [td - 0.1, slip], [td + 0.05, flat]], lt)
+    const fall = sm(prog(lt, td - 0.25, td))
+    const sq = lt > td ? 0.12 * Math.sin(prog(lt, td, td + 0.3) * Math.PI) : 0
+    const jumpY = lt > th && lt < td - 0.2 ? -60 * Math.sin(prog(lt, th, th + 0.5) * Math.PI) : 0
+    const hasBox = lt > 0.6
+    figure({ x: lerp(500, 640, fall), y: lerp(1500 - 250, 1500 - 30, fall) + jumpY, s: 1.8, kind: 'me', f: 1, pose, rot: -1.5 * fall, sq, look: lt > th ? 0 : 0.5,
+      face: lt < th ? { eyes: 'dot', brow: 0.4, talk: talk('me'), mouth: 'smile' } : lt < td - 0.1 ? { eyes: 'wide', eyeS: 1.3, brow: -1, browY: 1, talk: talk('me'), mouth: 'scream', mark: '!', markT: sh.start + th, sweat: 1 } : { eyes: 'x', talk: 0, mouth: 'o' },
+      hold2: hasBox && lt < td - 0.2 ? (x, y, a) => pizzaBox(x + 40, y + 20, 170, 0) : null })
+    if (!hasBox) pizzaBox(800, 790, 210, 0)
+    if (lt >= td - 0.2) { // box flies and lands on my belly
+      const k = prog(lt, td - 0.2, td + 0.2)
+      pizzaBox(lerp(700, 560, k), 1440 - Math.sin(k * Math.PI) * 300, 170, 0)
+    }
+    if (lt > th) {
+      const k = outBack(prog(lt, th, th + 0.18))
+      burst(300, 620, 210, 12, '#fff3a8', k)
+      label('CRASH!', 300, 620, 84 * k, RED, { rot: -0.15, lw: 14 })
+    }
+  },
+  over(lt) {
+    ctx.save(); ctx.globalCompositeOperation = 'screen'
+    const g = ctx.createRadialGradient(860, 1000, 60, 860, 1000, 1100)
+    g.addColorStop(0, 'rgba(255,250,200,0.55)'); g.addColorStop(1, 'rgba(255,220,120,0)')
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore()
+  },
+}
+S.cuDead = {
+  wash: 'dark', capY: 1520,
+  cam: (lt) => ({ x: 560, y: 840, z: 1.0 + lt * 0.08, r: -0.04 }),
+  draw(lt, sh) {
+    rect(-600, -400, 2300, 2700, { fill: '#dfe3ee', lw: 0 })
+    rect(-600, 1100, 2300, 1400, { fill: '#e9dcc4', lw: 12 })
+    for (let i = 0; i < 8; i++) seg(-300 + i * 260, 1100, -700 + i * 380, 2500, 6, '#cbb896')
+    const l2 = sh.lines[1].start - sh.start, dead = lt > l2 + 0.15
+    // lying on the floor: head at (470, 880), body going right
+    ctx.save(); ctx.translate(470, 900); ctx.rotate(-Math.PI / 2)
+    figure({ x: 0, y: 74 * 3.6 + 110 * 3.6, s: 3.6, kind: 'me', f: 1, look: 0, pose: { a1s: -2.9, a1e: 0, a2s: 2.9, a2e: 0, l1h: 0.1, l2h: -0.1 },
+      face: dead ? { eyes: 'x', talk: 0, mouth: 'tongue', mark: '', } : { eyes: 'dot', pupil: [1, 0], brow: -0.6, browY: 0.7, talk: talk('me'), mouth: 'smirk' } })
+    ctx.restore()
+    pizzaBox(900, 1060, 300, 0)
+    // spinning pan settling
+    const k = prog(lt, 0, 1.6)
+    pan(250, 1180, 80, Math.PI / 2 + Math.sin(lt * 18) * 0.5 * (1 - k))
+    if (dead) { const b = outBack(prog(lt, l2 + 0.15, l2 + 0.35)); label('R.I.P. (fake)', 560, 420, 96 * b, YELLOW, { rot: -0.08, lw: 16 }) }
+  },
+  over(lt) {
+    ctx.save(); ctx.globalCompositeOperation = 'screen'
+    const g = ctx.createRadialGradient(1080, 700, 60, 1080, 700, 1100)
+    g.addColorStop(0, 'rgba(255,250,200,0.45)'); g.addColorStop(1, 'rgba(255,220,120,0)')
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore()
+  },
+}
+S.twist = {
+  wash: (lt, sh) => (lt > evT(sh, 'click') - sh.start ? 'lit' : 'dark'), capY: 1730,
+  cam: (lt, sh) => {
+    const tc = evT(sh, 'click') - sh.start, k = outBack(prog(lt, tc + 0.05, tc + 0.35))
+    return { x: lerp(560, 470, k), y: lerp(1080, 1060, k), z: lerp(1.0, 1.32, k) }
+  },
+  draw(lt, sh) {
+    const tc = evT(sh, 'click') - sh.start, on = lt > tc
+    kitchenSet(on)
+    lamp(330, 420, on)
+    fridge(880, 560, 360, 940, 1, 1)
+    // Mum at the table, eating the slice (frozen at the reveal)
+    const ft = on ? Math.min(lt, tc + 0.05) : lt
+    figure({ x: 330, y: 1240, s: 1.7, kind: 'mum', f: 1, look: 0.4,
+      pose: { lean: -0.05, a1s: 0.6, a1e: 0.9, a2s: 0.55, a2e: 2.3, l1h: 1.5, l1k: -1.5, l2h: 1.45, l2k: -1.45 },
+      face: { eyes: 'half', brow: 0.4, mouth: 'chew' },
+      hold2: (x, y) => slice(x + 26, y - 30, 90, -0.6, 1) })
+    rect(160, 1240, 40, 260, { fill: '#b07a4c', lw: 11 }) // chair back
+    table(560, 1170, 420)
+    phone(520, 1120, 70, -1.35, lt)
+    // me on the floor with the (empty) box
+    figure({ x: 820, y: 1470, s: 1.6, kind: 'me', f: 1, rot: -1.5, look: 0, pose: { lean: on ? 0.25 : 0, a1s: -2.9, a1e: 0, a2s: 2.0, a2e: 0.6, l1h: 0.1, l2h: -0.1 },
+      face: on ? { eyes: 'wide', eyeS: 1.4, brow: -1, browY: 1, mouth: 'scream', mark: '!?', markT: sh.start + tc + 0.05 } : { eyes: 'x', mouth: 'tongue', talk: talk('me') } })
+    pizzaBox(880, 1400, 160, on ? 1 : 0, true)
+    if (!on) { // only Mum's eyes in the dark
+      ctx.save(); ctx.fillStyle = 'rgba(10,14,40,0.88)'; ctx.fillRect(-800, -400, 2800, 2800); ctx.restore()
+      const blink = (lt % 1.1) < 0.1
+      if (!blink) { dot(306, 925, 11, '#fff'); dot(371, 925, 11, '#fff') }
+    }
+  },
+  over(lt, sh) {
+    const tc = evT(sh, 'click') - sh.start
+    if (lt > tc) { ctx.fillStyle = `rgba(255,255,255,${1 - prog(lt, tc, tc + 0.3)})`; ctx.fillRect(0, 0, W, H) }
+  },
+}
+S.cuMum = {
+  wash: 'lit', capY: 1460,
+  cam: (lt) => ({ x: 540, y: 800, z: 1.02 + lt * 0.05 }),
+  draw(lt, sh) {
+    rays(540, 720, 18, 'rgba(160,80,220,0.12)', lt * 0.12)
+    const l2 = sh.lines[1].start - sh.start, bite = outCubic(prog(lt, l2 - 0.15, l2 + 0.1)), after = lt > l2 + 0.1
+    const wag = Math.sin(lt * 9) * 0.12 * (1 - bite)
+    mumCU({
+      pose: { a1s: -0.35, a1e: -0.3, a2s: lerp(0.9, 0.6, bite), a2e: lerp(2.0, 2.45, bite) }, armsFront: true,
+      face: after ? { eyes: 'happy', brow: -0.3, browY: 0.3, mouth: 'chew', talk: talk('mum'), blush: 1 } : { eyes: 'half', browL: 0.8, browR: -0.7, browY: 0.2, mouth: 'smirk', talk: talk('mum') },
+      hold2: (x, y) => slice(x - 20, y - 110, 230, lerp(-0.4 + wag, 0.9, bite), after ? 1 : 0),
+    })
+  },
+}
+S.cuShock = {
+  wash: 'shock', capY: 1460,
+  cam: (lt, sh) => {
+    const l2 = sh.lines[1].start - sh.start
+    if (lt < l2) return { x: 540, y: 780, z: 1.0 + 0.25 * outBack(prog(lt, 0, 0.18)) }
+    return { x: 540, y: 860, z: 1.0 + 0.06 * (lt - l2), r: -0.06 }
+  },
+  draw(lt, sh) {
+    const l2 = sh.lines[1].start - sh.start
+    if (lt < l2) {
+      rays(540, 720, 22, 'rgba(255,90,40,0.2)', lt * 0.4)
+      heroCU({ pose: { a1s: -2.3 + Math.sin(lt * 30) * 0.1, a1e: -0.5, a2s: 2.3 - Math.sin(lt * 30) * 0.1, a2e: 0.5 }, armsFront: true,
+        face: { eyes: 'wide', eyeS: 1.45, brow: -1, browY: 1.2, mouth: 'scream', talk: talk('me'), mark: '!', markT: sh.start + 0.02 } })
+    } else { // sub-cut: Mum's hand and the snoring recording
+      rays(540, 860, 18, 'rgba(160,80,220,0.14)', lt * 0.2)
+      const k = outBack(prog(lt, l2, l2 + 0.2))
+      shape([[-200, 1900], [140, 1360], [420, 1300], [560, 1520], [300, 2100]], { fill: PURPLE, lw: 14 }) // gown sleeve
+      phone(540, 860, 360 * k, 0.08, lt)
+      for (let i = 0; i < 3; i++) shape(ell(352 + 6 * i, 1110 + i * 62, 40, 28, 0.1), { fill: HEAD, lw: 11 }) // fingers
+      shape(ell(742, 1150, 28, 46, -0.3), { fill: HEAD, lw: 11 }) // thumb
+      zzz(700, 560, 90, lt * 1.4, 1)
+    }
+  },
+}
+S.cuPoint = {
+  wash: 'lit', capY: 1460,
+  cam: (lt, sh) => { const g = evT(sh, 'thud') - sh.start, sk = shake(lt > g ? 14 * (1 - prog(lt, g, g + 0.3)) : 0); return { x: 600 + sk[0], y: 800 + sk[1], z: 1.0 + 0.18 * outBack(prog(lt, 0, 0.2)) } },
+  draw(lt) {
+    rays(540, 720, 18, 'rgba(160,80,220,0.16)', -lt * 0.3)
+    const pt = outBack(prog(lt, 0, 0.18))
+    mumCU({ x: 600, armsFront: true, pose: { a1s: -0.3, a1e: -0.2, a2s: lerp(0.4, 1.75, pt), a2e: lerp(0.2, -0.05, pt) },
+      face: { eyes: 'dot', brow: 1, mouth: 'flat', talk: talk('mum') } })
+  },
+}
+S.cuWhat = {
+  wash: 'shock', capY: 1460,
+  cam: (lt, sh) => {
+    const l2 = sh.lines[1].start - sh.start
+    if (lt < l2) return { x: 540, y: 780, z: 1.1 + 0.1 * outBack(prog(lt, 0, 0.15)) }
+    return { x: 520, y: 760, z: 1.15 + 0.05 * (lt - l2), r: 0.03 }
+  },
+  draw(lt, sh) {
+    const l2 = sh.lines[1].start - sh.start
+    if (lt < l2) {
+      rays(540, 720, 22, 'rgba(255,90,40,0.18)', lt * 0.3)
+      const fl = outBack(prog(lt, 0, 0.15))
+      heroCU({ pose: { a1s: lerp(-0.4, -1.9, fl), a1e: lerp(-0.2, -0.8, fl), a2s: lerp(0.4, 1.9, fl), a2e: lerp(0.2, 0.8, fl) },
+        face: { eyes: 'wide', eyeS: 1.2, brow: -1, browY: 1, mouth: 'scream', talk: talk('me'), mark: '?!', markT: sh.start } })
+    } else {
+      rays(540, 720, 18, 'rgba(160,80,220,0.12)', lt * 0.1)
+      const bt = sh.end - sh.start - 0.35, bite = outCubic(prog(lt, bt, bt + 0.2))
+      mumCU({ pose: { a1s: -0.35, a1e: -0.3, a2s: lerp(0.75, 0.6, bite), a2e: lerp(2.2, 2.45, bite) }, armsFront: true,
+        face: { eyes: 'half', brow: 0, mouth: 'chew', talk: talk('mum') },
+        hold2: (x, y) => slice(x - 20, y - 110, 230, lerp(-0.2, 0.9, bite), 1 + (bite > 0.9 ? 1 : 0)) })
+    }
+  },
+}
+S.cuOutro = {
+  wash: 'warm', capY: 1450,
+  cam: (lt, sh) => ({ x: 540, y: 760, z: lerp(1.02, 1.3, sm(lt / (sh.end - sh.start))) }),
+  draw(lt, sh) {
+    rays(540, 720, 18, 'rgba(255,140,40,0.18)', lt * 0.15)
+    const l2 = sh.lines[1].start - sh.start
+    heroCU({ armsFront: true, pose: { a1s: -0.3, a1e: 1.95, a2s: 0.3, a2e: -1.95 },
+      face: { eyes: 'half', browL: 0, browR: lt > l2 ? -0.8 : 0, browY: lt > l2 ? 0.3 : 0, mouth: 'flat', talk: talk('me') } })
+  },
+}
+
+// ---------- captions ----------
+function captions(t, capY) {
+  const c = TL.captions.find((x) => t >= x.start && t < x.end)
+  if (!c) return
+  const k = outBack(prog(t, c.start, c.start + 0.12)), sc = lerp(1.25, 1, k)
+  let size = 112
+  ctx.font = `900 ${size}px "Arial Black", "Helvetica Neue", Arial, sans-serif`
+  const words = c.words.map((w) => ({ ...w, w: w.w.toUpperCase() }))
+  const space = ctx.measureText(' ').width
+  const width = (ws) => ws.reduce((a, w) => a + ctx.measureText(w.w).width, 0) + space * (ws.length - 1)
+  let rows = [words]
+  if (width(words) > 900 && words.length > 1) { // wrap into two rows
+    let best = 1, bw = 1e9
+    for (let i = 1; i < words.length; i++) { const m = Math.max(width(words.slice(0, i)), width(words.slice(i))); if (m < bw) { bw = m; best = i } }
+    rows = [words.slice(0, best), words.slice(best)]
+  }
+  const maxW = Math.max(...rows.map(width))
+  if (maxW > 900) { size = Math.floor(size * 900 / maxW); ctx.font = `900 ${size}px "Arial Black", "Helvetica Neue", Arial, sans-serif` }
+  const sp = ctx.measureText(' ').width
+  ctx.save(); ctx.translate(540, capY); ctx.scale(sc, sc)
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.lineJoin = 'round'
+  rows.forEach((row, ri) => {
+    const rw = row.reduce((a, w) => a + ctx.measureText(w.w).width, 0) + sp * (row.length - 1)
+    let x = -rw / 2; const y = (ri - (rows.length - 1) / 2) * size * 1.08
+    for (const w of row) {
+      ctx.lineWidth = size * 0.22; ctx.strokeStyle = '#111'; ctx.strokeText(w.w, x, y)
+      ctx.fillStyle = w.key ? YELLOW : '#ffffff'; ctx.fillText(w.w, x, y)
+      x += ctx.measureText(w.w).width + sp
+    }
+  })
+  ctx.restore()
+}
+
+// ---------- frame ----------
+window.render = function (t) {
+  T = t; SEED = 0; BOIL = Math.floor(t * 8)
+  const sh = TL.shots.find((s) => t >= s.start && t < s.end) || TL.shots[TL.shots.length - 1]
+  const sc = S[sh.scene], lt = t - sh.start
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H)
+  const cam = sc.cam(lt, sh)
+  ZOOM = cam.z
+  ctx.save()
+  ctx.translate(W / 2, H / 2); ctx.rotate(cam.r || 0); ctx.scale(cam.z, cam.z); ctx.translate(-cam.x, -cam.y)
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+  sc.draw(lt, sh)
+  ctx.restore()
+  // per-place colour wash (multiply keeps ink black, tints paper)
+  const wash = typeof sc.wash === 'function' ? sc.wash(lt, sh) : sc.wash
+  ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = WASH[wash]; ctx.fillRect(0, 0, W, H); ctx.restore()
+  if (sc.over) sc.over(lt, sh)
+  // paper grain + soft vignette
+  ctx.save(); ctx.globalAlpha = 0.05
+  for (let i = 0; i < 140; i++) dot(rnd(i, 1) * W, rnd(i, 2) * H, 1 + rnd(i, 3) * 2.5, '#5a4a30')
+  ctx.restore()
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.75)
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(30,20,40,0.28)')
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H)
+  captions(t, sc.capY || 1450)
+}
+window.render(0)
+</script>
+</body></html>

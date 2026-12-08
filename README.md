@@ -9,10 +9,11 @@ and the finished video. From the YouTube channel **Master Claude & Make Money**.
 | --- | --- | --- |
 | [roblox-style-cartoon-short](skills/roblox-style-cartoon-short/SKILL.md) | A blocky noob-vs-pro cartoon Short, 1080x1920, with voices and captions | [Watch](https://youtu.be/AnbscnpNpAY) |
 | [in-this-town-roblox-short](skills/in-this-town-roblox-short/SKILL.md) | An "In this town..." story Short in a blocky look, from ONE rule: fast narrator, character voices, twist, captions | [Free page + prompts](https://claudecodexmastery.space/free/in-this-town/) |
+| [stickman-story-short](skills/stickman-story-short/SKILL.md) | A funny 2D stickman "story time" Short from ONE idea: first-person narrator, hand-drawn look, faces that react, a twist, captions | [Free page + prompts](https://claudecodexmastery.space/free/stickman/) |
 
-Every skill comes with a real example Claude made with it, in [examples/](examples/). For example [Attempt #100](examples/attempt-100/short.mp4)
-and [Never trust perfect hair](examples/never-trust-perfect-hair/short.mp4) ("In this town, your hair changes colour to show how you
-really feel").
+Every skill comes with a real example Claude made with it, in [examples/](examples/). For example [Attempt #100](examples/attempt-100/short.mp4),
+[Never trust perfect hair](examples/never-trust-perfect-hair/short.mp4) ("In this town, your hair changes colour to show how you
+really feel") and [The last slice](examples/last-slice/short.mp4) (a stickman Short: "I tried to sneak the last slice of pizza at 3 a.m.").
 
 ## How to use it (Claude Code)
 
@@ -23,6 +24,8 @@ really feel").
    *"Make me a Roblox-style cartoon Short: a noob tries to cross a lava obby for the 100th time, with a funny twist."*
    or, with the In This Town skill: *"Make me an In This Town Short. The rule: In this town, your hair changes colour to show
    how you really feel."*
+   or, with the stickman skill: *"Use the stickman-story-short skill. Make me a funny stickman Short about 30 seconds: I tried to sneak the last slice
+   of pizza at 3 a.m. without waking up my mum."*
 
 Claude writes the plan, makes the voices and the picture, builds `short.mp4`, then checks its own frames and fixes them.
 
