@@ -1,0 +1,785 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Pip Express</title>
+<style>
+  html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #000; }
+  #c { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; }
+  .ov { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; pointer-events: none; }
+  #cap { position: absolute; left: 90px; width: 900px; top: 1130px; text-align: center;
+    font-family: "Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", Arial, sans-serif; font-weight: 900;
+    font-size: 108px; line-height: 1.08; color: #fff; -webkit-text-stroke: 18px #000; paint-order: stroke fill;
+    text-shadow: 0 9px 0 rgba(0,0,0,.6); transform-origin: 50% 50%; }
+  #cap .k { color: #ffe02e; }
+  #day { position: absolute; left: 0; width: 1080px; top: 170px; text-align: center;
+    font-family: "Arial Rounded MT Bold", "Avenir Next", Arial, sans-serif; font-size: 130px; color: #fff;
+    -webkit-text-stroke: 16px #1b1440; paint-order: stroke fill; opacity: 0; }
+  #flash { background: #fff; opacity: 0; }
+  #speed { opacity: 0; background: repeating-conic-gradient(from 0deg at 50% 38%, rgba(255,255,255,.95) 0deg 1.6deg, rgba(255,255,255,0) 1.6deg 7deg);
+    -webkit-mask-image: radial-gradient(ellipse 60% 42% at 50% 38%, transparent 55%, #000 85%); }
+  #vig { background: radial-gradient(ellipse 80% 60% at 50% 45%, rgba(0,0,0,0) 60%, rgba(20,10,40,.28) 100%); }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div id="vig" class="ov"></div>
+<div id="speed" class="ov"></div>
+<div id="day"></div>
+<div id="cap"></div>
+<div id="flash" class="ov"></div>
+<script src="timeline.js"></script>
+<script type="importmap">{ "imports": {
+  "three": "./node_modules/three/build/three.module.js",
+  "three/addons/": "./node_modules/three/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+
+const TL = window.TL
+const W = 1080, H = 1920
+const canvas = document.getElementById('c')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true })
+renderer.setPixelRatio(1)
+renderer.setSize(W, H, false)
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFShadowMap
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1.0
+renderer.outputColorSpace = THREE.SRGBColorSpace
+
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(35, W / H, 0.05, 300)
+const pmrem = new THREE.PMREMGenerator(renderer)
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+scene.environmentIntensity = 0.22
+
+// ---------------- helpers ----------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+const lerp = (a, b, t) => a + (b - a) * t
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+const easeOut = (t) => 1 - Math.pow(1 - clamp(t), 3)
+const easeOutBack = (t) => { t = clamp(t); const c1 = 2.2, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2) }
+const hash = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) }
+function kf(u, keys) {
+  if (u <= keys[0][0]) return keys[0][1]
+  for (let i = 1; i < keys.length; i++) if (u <= keys[i][0]) {
+    const [t0, v0] = keys[i - 1], [t1, v1] = keys[i], e = ease((u - t0) / (t1 - t0))
+    return Array.isArray(v0) ? v0.map((x, j) => lerp(x, v1[j], e)) : lerp(v0, v1, e)
+  }
+  return keys[keys.length - 1][1]
+}
+const mat = (c, r = 0.6, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: r, ...o })
+function mesh(geo, m, parent, pos = [0, 0, 0], cast = true) {
+  const o = new THREE.Mesh(geo, m); o.position.set(...pos); o.castShadow = cast; o.receiveShadow = true
+  if (parent) parent.add(o)
+  return o
+}
+const group = (parent, pos = [0, 0, 0]) => { const g = new THREE.Group(); g.position.set(...pos); parent.add(g); return g }
+function capsuleX(r, len) { const g = new THREE.CapsuleGeometry(r, len, 4, 10); g.rotateZ(Math.PI / 2); return g }
+function textTexture(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  draw(c.getContext('2d'), w, h)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
+  return t
+}
+const FONT = '"Arial Rounded MT Bold", "Avenir Next", Arial, sans-serif'
+
+// ---------------- sky, light, ground ----------------
+const skyU = { top: { value: new THREE.Color('#58b4ff') }, bot: { value: new THREE.Color('#e4f5ff') } }
+const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 32, 16), new THREE.ShaderMaterial({
+  uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying vec3 vp; void main(){ float h = clamp(vp.y*1.7+0.05,0.,1.); gl_FragColor = vec4(mix(bot, top, pow(h,0.7)),1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+}))
+scene.add(sky)
+scene.fog = new THREE.Fog('#e4f5ff', 18, 70)
+
+const hemi = new THREE.HemisphereLight('#d6ecff', '#a5d47f', 1.0)
+scene.add(hemi)
+const key = new THREE.DirectionalLight('#fff0d6', 2.7)
+key.position.set(4.5, 8, 6.5); key.target.position.set(0, 0, -1.8)
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048)
+Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 })
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 5
+scene.add(key, key.target)
+const rim = new THREE.DirectionalLight('#9cc8ff', 1.7)
+rim.position.set(-3, 4, -9); scene.add(rim)
+const fill = new THREE.DirectionalLight('#ffe3f0', 0.45)
+fill.position.set(-5, 2, 5); scene.add(fill)
+
+const ground = mesh(new THREE.CircleGeometry(120, 64), mat('#9fdc84', 0.95), scene, [0, 0, 0], false)
+ground.rotation.x = -Math.PI / 2
+const path = mesh(new RoundedBoxGeometry(1.5, 0.02, 40, 2, 0.01), mat('#f5ddb0', 0.9), scene, [0.35, 0.0, -16], false)
+
+function tree(x, z, s = 1, c = '#6fcf6a') {
+  const g = group(scene, [x, 0, z]); g.scale.setScalar(s)
+  mesh(new THREE.CylinderGeometry(0.08, 0.12, 1.0, 12), mat('#a06e48', 0.8), g, [0, 0.5, 0])
+  const f = mat(c, 0.75)
+  mesh(new THREE.SphereGeometry(0.55, 24, 16), f, g, [0, 1.25, 0])
+  mesh(new THREE.SphereGeometry(0.4, 24, 16), f, g, [0.35, 1.05, 0.1])
+  mesh(new THREE.SphereGeometry(0.38, 24, 16), f, g, [-0.33, 1.1, -0.05])
+  mesh(new THREE.SphereGeometry(0.32, 24, 16), f, g, [0.05, 1.65, 0.05])
+}
+tree(2.7, -2.4, 1.1); tree(-2.6, -3.0, 1.2, '#7fd86a'); tree(3.0, -7.2, 1.3, '#66c26a'); tree(-2.5, -7.4, 1.25)
+tree(-3.3, 1.6, 1.1, '#86d96f'); tree(3.6, 2.6, 1.2); tree(-1.6, -11, 1.4, '#7fd86a'); tree(2.2, -12, 1.5)
+tree(-5.5, -4, 1.6, '#66c26a'); tree(5.5, -3.5, 1.5, '#7fd86a'); tree(-4.5, 4.5, 1.3); tree(5.5, 9.5, 1.4, '#66c26a')
+const hillM = [mat('#b4e48c', 0.95), mat('#9fd77e', 0.95), mat('#c3ea98', 0.95)]
+;[[-14, -34, 13], [8, -38, 16], [26, -26, 12], [-30, -18, 12], [-8, 30, 14], [20, 26, 12], [32, 4, 10], [-32, 10, 10]].forEach(([x, z, r], i) => {
+  const h = mesh(new THREE.SphereGeometry(r, 32, 16), hillM[i % 3], scene, [x, -r * 0.62, z], false); h.scale.y = 0.75
+})
+const flowerCols = ['#ff8fb8', '#ffffff', '#ffe066', '#c9a0ff']
+for (let i = 0; i < 90; i++) {
+  const x = (hash(i * 7.1) - 0.5) * 12, z = (hash(i * 3.3 + 2) - 0.5) * 16 - 2
+  if (Math.abs(x - 0.35) < 1.0) continue
+  if (z < -4.3 && z > -7 && x > -1.2 && x < 2) continue
+  mesh(new THREE.SphereGeometry(0.035, 10, 8), mat(flowerCols[i % 4], 0.6), scene, [x, 0.04, z], false)
+  mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.04, 5), mat('#4fa84a'), scene, [x, 0.02, z], false)
+}
+const cloudM = mat('#ffffff', 0.9)
+;[[-10, 12, -40], [12, 14, -45], [2, 16, -60], [-25, 13, -30]].forEach(([x, y, z], i) => {
+  const g = group(scene, [x, y, z]); g.scale.setScalar(2 + hash(i))
+  ;[[0, 0, 0, 1.2], [1.2, -0.2, 0, 0.9], [-1.2, -0.3, 0, 0.85], [0.5, 0.5, 0, 0.8]].forEach(([a, b, c, r]) => mesh(new THREE.SphereGeometry(r, 16, 12), cloudM, g, [a, b, c], false))
+})
+
+// ---------------- houses and props ----------------
+const house = group(scene, [0.4, 0, -5.6])
+mesh(new RoundedBoxGeometry(2.3, 1.9, 1.8, 4, 0.22), mat('#ffb6c9', 0.7), house, [0, 0.95, 0])
+const roof = mesh(new THREE.ConeGeometry(1.85, 1.2, 4, 1), mat('#55c3c9', 0.6), house, [0, 2.45, 0]); roof.rotation.y = Math.PI / 4; roof.scale.z = 0.85
+mesh(new RoundedBoxGeometry(0.8, 1.3, 0.14, 3, 0.06), mat('#9b6a46', 0.7), house, [0, 0.66, 0.9])
+mesh(new THREE.SphereGeometry(0.05, 12, 8), mat('#ffcc33', 0.3, { metalness: 0.6 }), house, [0.25, 0.66, 1.0])
+for (const x of [-0.75, 0.75]) {
+  const w = mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 24), mat('#fff3b0', 0.4, { emissive: '#ffe27a', emissiveIntensity: 0.35 }), house, [x, 1.25, 0.9]); w.rotation.x = Math.PI / 2
+  const fr = mesh(new THREE.TorusGeometry(0.25, 0.035, 8, 24), mat('#ffffff', 0.5), house, [x, 1.25, 0.93])
+}
+mesh(new THREE.CylinderGeometry(0.6, 0.65, 0.06, 24), mat('#d9c2a0', 0.8), house, [0, 0.03, 1.15])
+const houseSign = mesh(new THREE.PlaneGeometry(0.7, 0.2), new THREE.MeshStandardMaterial({ map: textTexture(512, 146, (g, w, h) => {
+  g.fillStyle = '#fff8e8'; g.fillRect(0, 0, w, h); g.fillStyle = '#2f7a3a'; g.font = `bold 84px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('HOPPS', w / 2, h / 2 + 4)
+}), roughness: 0.7 }), house, [0, 1.5, 0.92], false)
+
+// Pip's cardboard home
+const home = group(scene, [-0.75, 0, -0.95])
+home.rotation.y = 0.35
+const kraft = mat('#cf9d62', 0.85)
+mesh(new RoundedBoxGeometry(0.95, 0.72, 0.8, 2, 0.03), kraft, home, [0, 0.36, 0])
+const flap1 = mesh(new THREE.BoxGeometry(0.95, 0.02, 0.36), kraft, home, [0, 0.8, 0.5]); flap1.rotation.x = 0.9
+const flap2 = mesh(new THREE.BoxGeometry(0.95, 0.02, 0.36), kraft, home, [0, 0.8, -0.5]); flap2.rotation.x = -0.9
+mesh(new RoundedBoxGeometry(0.34, 0.42, 0.04, 2, 0.015), mat('#3a2416', 0.9), home, [0.1, 0.22, 0.4], false)
+mesh(new THREE.PlaneGeometry(0.32, 0.13), new THREE.MeshStandardMaterial({ transparent: true, map: textTexture(256, 104, (g, w, h) => {
+  g.fillStyle = '#2b2b2b'; g.font = `bold 70px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('HOME', w / 2, h / 2 + 3)
+}) }), home, [-0.28, 0.55, 0.405], false)
+
+// PIP EXPRESS sign
+const sign = group(scene, [0.95, 0, -0.55])
+sign.rotation.y = -0.35
+mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.0, 10), mat('#8a5a3a', 0.8), sign, [0, 0.5, 0])
+const signBoard = group(sign, [0, 1.05, 0.03])
+mesh(new RoundedBoxGeometry(0.86, 0.42, 0.06, 2, 0.03), mat('#e8333a', 0.6), signBoard, [0, 0, 0])
+mesh(new THREE.PlaneGeometry(0.8, 0.37), new THREE.MeshStandardMaterial({ roughness: 0.6, map: textTexture(512, 230, (g, w, h) => {
+  g.fillStyle = '#fff6e0'; g.beginPath(); g.roundRect(6, 6, w - 12, h - 12, 26); g.fill()
+  g.fillStyle = '#d4262e'; g.font = `bold 92px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('PIP', w / 2, 72)
+  g.fillStyle = '#2a2a2a'; g.font = `bold 62px ${FONT}`; g.fillText('EXPRESS', w / 2, 158)
+}) }), signBoard, [0, 0, 0.032], false)
+
+// ---------------- characters ----------------
+const WHITE = mat('#ffffff', 0.3)
+const BLACK = mat('#120e18', 0.25)
+const HLM = new THREE.MeshBasicMaterial({ color: '#ffffff' })
+function makeFace(hc, o) {
+  const f = { eyes: [] }
+  for (const p of o.eyes) {
+    const side = Math.sign(p[0]), R = o.eyeR
+    const g = group(hc, p)
+    const ball = mesh(new THREE.SphereGeometry(R, 32, 24), WHITE, g)
+    const iris = mesh(new THREE.SphereGeometry(R * 0.6, 28, 16), mat(o.iris, 0.3), g, [0, 0, 0], false)
+    const pupil = mesh(new THREE.SphereGeometry(R * 0.33, 20, 12), BLACK, g, [0, 0, 0], false)
+    const hl = mesh(new THREE.SphereGeometry(R * 0.13, 12, 8), HLM, g, [0, 0, 0], false)
+    const hl2 = mesh(new THREE.SphereGeometry(R * 0.06, 10, 6), HLM, g, [0, 0, 0], false)
+    const lid = mesh(new THREE.SphereGeometry(R * 1.08, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), mat(o.skin, 0.55), g)
+    const brow = mesh(capsuleX(o.browR, o.browLen), mat(o.browColor, 0.6), g)
+    const lash = mesh(new THREE.TorusGeometry(R * 0.62, R * 0.09, 8, 24, Math.PI), mat('#1d2a44', 0.6), g, [0, -R * 0.25, R * 1.02], false)
+    f.eyes.push({ g, ball, iris, pupil, hl, hl2, lid, brow, lash, side, R, browBase: o.browBase ?? 1.28, browK: o.browK ?? 1, browZ: o.browZ ?? 0.42 })
+  }
+  const m = group(hc, o.mouth); m.rotation.x = o.mouthTilt
+  const mw = o.mw, dark = mat('#561a26', 0.6)
+  const arc = mesh(new THREE.TorusGeometry(mw, mw * 0.17, 10, 32, Math.PI), dark, m, [0, 0, 0], false)
+  const cav = mesh(new THREE.SphereGeometry(1, 24, 16), dark, m, [0, 0, 0], false)
+  const tongue = mesh(new THREE.SphereGeometry(1, 16, 12), mat('#ff6f8a', 0.55), m, [0, 0, 0], false)
+  const teeth = mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat('#ffffff', 0.4), m, [0, 0, 0], false)
+  f.mouth = { m, arc, cav, tongue, teeth, mw }
+  return f
+}
+const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), ZV = new THREE.Vector3(0, 0, 1)
+function setFace(f, s) {
+  f.eyes.forEach((e, i) => {
+    const R = e.R
+    e.g.scale.setScalar(s.eyeScale || 1)
+    if (s.look) { e.g.updateWorldMatrix(true, false); _d.copy(e.g.worldToLocal(_v.copy(s.look))).normalize() } else _d.set(0, 0, 1)
+    const b = s.lookBias || [0, 0]
+    _d.x += b[0]; _d.y += b[1]; _d.normalize()
+    if (_d.z < 0.6) { const k = Math.sqrt((1 - 0.36) / Math.max(1e-6, _d.x * _d.x + _d.y * _d.y)); _d.x *= k; _d.y *= k; _d.z = 0.6 }
+    _q.setFromUnitVectors(ZV, _d)
+    e.iris.position.copy(_d).multiplyScalar(R * 0.8); e.iris.quaternion.copy(_q); e.iris.scale.set(1, 1, 0.35)
+    const ps = s.pupil ?? 1
+    e.pupil.position.copy(_d).multiplyScalar(R * 0.95); e.pupil.quaternion.copy(_q); e.pupil.scale.set(ps, ps, 0.3)
+    e.hl.position.copy(_v.copy(_d).add(new THREE.Vector3(0.2, 0.24, 0)).normalize().multiplyScalar(R * 1.04))
+    e.hl2.position.copy(_v.copy(_d).add(new THREE.Vector3(-0.13, -0.14, 0)).normalize().multiplyScalar(R * 1.02))
+    const lid = Array.isArray(s.lid) ? s.lid[i] : (s.lid ?? 0.08)
+    e.lid.rotation.x = lerp(-1.15, 1.62, clamp(lid, -0.2, 1))
+    e.lash.visible = lid > 0.8; e.lash.scale.set(1, lerp(0.4, 1, clamp((lid - 0.8) / 0.2)), 1)
+    const raise = Array.isArray(s.browRaise) ? s.browRaise[i] : (s.browRaise || 0)
+    e.brow.position.set(0, R * (e.browBase + e.browK * raise), R * e.browZ)
+    e.brow.rotation.z = e.side * (s.browTilt || 0)
+  })
+  const M = f.mouth, mw = M.mw, op = clamp(s.open || 0, 0, 1.3), sm = s.smile ?? 0.4
+  if (op > 0.07) {
+    M.arc.visible = false; M.cav.visible = M.tongue.visible = M.teeth.visible = true
+    const wide = 0.8 + 0.3 * Math.max(0, sm)
+    M.cav.scale.set(mw * wide, mw * (0.2 + 0.95 * op), mw * 0.38); M.cav.position.set(0, -mw * 0.25 * op, 0)
+    M.tongue.scale.set(mw * 0.5 * wide, mw * (0.1 + 0.22 * op), mw * 0.3); M.tongue.position.set(0, -mw * (0.25 * op + 0.08 + 0.55 * op), mw * 0.14)
+    M.teeth.scale.set(mw * 0.62 * wide, mw * 0.12, mw * 0.3); M.teeth.position.set(0, mw * (0.12 + 0.95 * op) * 0.82 - mw * 0.25 * op - mw * 0.1, mw * 0.12)
+    M.teeth.rotation.x = Math.PI
+  } else {
+    M.arc.visible = true; M.cav.visible = M.tongue.visible = M.teeth.visible = false
+    M.arc.rotation.z = sm >= 0 ? Math.PI : 0
+    M.arc.scale.set(1, Math.max(0.18, Math.abs(sm)), 1)
+    M.arc.position.y = (sm >= 0 ? 1 : -1) * mw * 0.35 * Math.abs(sm)
+  }
+}
+
+function makeArms(c, parent, shoulders, r, len, handR, skinM) {
+  c.arms = shoulders.map((p) => {
+    const pv = group(parent, p)
+    mesh(new THREE.CapsuleGeometry(r, len, 4, 10), skinM, pv, [0, -len / 2 - r * 0.3, 0])
+    const hand = mesh(new THREE.SphereGeometry(handR, 16, 12), skinM, pv, [0, -len - r * 0.6, 0])
+    return { pv, hand, side: Math.sign(p[0]) }
+  })
+}
+
+function makePip() {
+  const skin = '#8fd6ff', skinM = mat(skin, 0.5)
+  const c = { name: 'pip' }
+  c.root = group(scene); c.sq = group(c.root)
+  const foot = mesh(new THREE.CapsuleGeometry(0.13, 0.55, 8, 16), skinM, c.sq, [0, 0.085, -0.06]); foot.rotation.x = Math.PI / 2; foot.scale.set(1, 1, 0.62)
+  mesh(new THREE.CapsuleGeometry(0.11, 0.2, 8, 16), skinM, c.sq, [0, 0.25, 0.25])
+  // shell
+  const shell = group(c.sq, [0, 0.34, -0.17]); shell.rotation.x = 0.12
+  const sh = mesh(new THREE.SphereGeometry(0.25, 40, 28), mat('#ff8a3d', 0.45), shell); sh.scale.set(0.8, 1, 1)
+  for (const side of [-1, 1]) {
+    const pts = []
+    for (let i = 0; i <= 90; i++) {
+      const s = i / 90, rho = 0.025 + 0.2 * s, a = s * 2.4 * Math.PI * 2
+      pts.push(new THREE.Vector3(side * (0.8 * 0.25 * Math.sqrt(Math.max(0, 1 - (rho / 0.25) ** 2)) + 0.004), rho * Math.sin(a), rho * Math.cos(a)))
+    }
+    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.014, 8), mat('#fff0c4', 0.5), shell)
+  }
+  c.shell = shell
+  c.pizzaBox = group(c.sq, [0, 0.62, -0.17])
+  mesh(new RoundedBoxGeometry(0.36, 0.07, 0.36, 2, 0.012), mat('#f3e7d3', 0.7), c.pizzaBox)
+  mesh(new THREE.BoxGeometry(0.2, 0.004, 0.08), mat('#e8333a', 0.6), c.pizzaBox, [0, 0.037, 0.05], false)
+  // head
+  c.headPivot = group(c.sq, [0, 0.37, 0.26])
+  c.hc = group(c.headPivot, [0, 0.14, 0.01])
+  mesh(new THREE.SphereGeometry(0.2, 48, 32), skinM, c.hc)
+  c.face = makeFace(c.hc, { eyes: [[-0.088, 0.035, 0.152], [0.088, 0.035, 0.152]], eyeR: 0.08, iris: '#7a4a22', skin, browR: 0.011,
+    browLen: 0.06, browColor: '#24456b', browBase: 1.02, browK: 0.6, browZ: 0.5, mouth: [0, -0.088, 0.177], mouthTilt: 0.47, mw: 0.045 })
+  for (const s of [-1, 1]) { const ch = mesh(new THREE.SphereGeometry(0.032, 16, 10), mat('#ff9eb8', 0.6), c.hc, [s * 0.132, -0.05, 0.142], false); ch.scale.z = 0.5; ch.rotation.y = s * 0.7 }
+  c.ant = group(c.hc)
+  c.antennae = [-1, 1].map((s) => {
+    const pv = group(c.ant, [s * 0.075, 0.165, -0.02])
+    mesh(new THREE.CapsuleGeometry(0.013, 0.12, 4, 8), skinM, pv, [0, 0.07, 0])
+    mesh(new THREE.SphereGeometry(0.03, 14, 10), skinM, pv, [0, 0.145, 0])
+    return pv
+  })
+  // cap
+  c.cap = group(c.hc, [0, 0.0, 0])
+  const capM = mat('#e8333a', 0.55)
+  const dome = mesh(new THREE.SphereGeometry(0.19, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), capM, c.cap, [0, 0.085, -0.04]); dome.rotation.x = -0.5; dome.scale.y = 0.85
+  const brim = mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.014, 32), capM, c.cap, [0, 0.19, 0.12]); brim.rotation.x = -0.32; brim.scale.z = 0.8
+  mesh(new THREE.SphereGeometry(0.022, 10, 8), capM, c.cap, [0, 0.235, -0.07])
+  // top hat
+  c.hat = group(c.hc, [0.01, 0.205, -0.055]); c.hat.rotation.z = -0.14; c.hat.rotation.x = -0.3
+  const hatM = mat('#25212b', 0.45)
+  mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.014, 32), hatM, c.hat)
+  mesh(new THREE.CylinderGeometry(0.095, 0.1, 0.2, 32), hatM, c.hat, [0, 0.1, 0])
+  mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.035, 32), mat('#ffc83d', 0.3, { metalness: 0.8 }), c.hat, [0, 0.03, 0])
+  // gold medallion
+  c.medal = group(c.sq)
+  const chain = mesh(new THREE.TorusGeometry(0.118, 0.011, 8, 40), mat('#ffc83d', 0.25, { metalness: 0.9 }), c.medal, [0, 0.31, 0.27]); chain.rotation.x = Math.PI / 2 - 0.35
+  const disk = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.014, 28), mat('#f2a91c', 0.5, { metalness: 0.55 }), c.medal, [0, 0.235, 0.385]); disk.rotation.x = Math.PI / 2 - 0.2
+  makeArms(c, c.sq, [[-0.105, 0.3, 0.31], [0.105, 0.3, 0.31]], 0.028, 0.1, 0.04, skinM)
+  // coin in hand
+  c.coin = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.012, 24), mat('#ffc83d', 0.3, { metalness: 0.85 }), c.arms[1].hand, [0, -0.04, 0.02])
+  c.coin.rotation.x = Math.PI / 2
+  return c
+}
+
+function makeFrog() {
+  const skin = '#4fc45c', skinM = mat(skin, 0.5)
+  const c = { name: 'frog' }
+  c.root = group(scene); c.sq = group(c.root)
+  for (const s of [-1, 1]) {
+    const ft = mesh(new THREE.SphereGeometry(0.12, 20, 12), skinM, c.sq, [s * 0.21, 0.045, 0.08]); ft.scale.set(1.1, 0.4, 1.5)
+    mesh(new THREE.CapsuleGeometry(0.1, 0.12, 6, 12), skinM, c.sq, [s * 0.2, 0.18, 0])
+  }
+  const body = mesh(new THREE.SphereGeometry(0.4, 40, 28), skinM, c.sq, [0, 0.6, 0]); body.scale.set(1.05, 1, 0.92)
+  const belly = mesh(new THREE.SphereGeometry(0.32, 32, 20), mat('#f4f0c6', 0.6), c.sq, [0, 0.56, 0.17]); belly.scale.set(1, 1.05, 0.65)
+  c.belly = belly
+  const bow = group(c.sq, [0, 0.93, 0.3])
+  const bowM = mat('#8a4dff', 0.5)
+  mesh(new THREE.SphereGeometry(0.042, 14, 10), bowM, bow)
+  for (const s of [-1, 1]) { const w = mesh(new THREE.ConeGeometry(0.07, 0.13, 16), bowM, bow, [s * 0.075, 0, 0]); w.rotation.z = s * Math.PI / 2; w.scale.z = 0.5 }
+  c.pockets = group(c.sq)
+  for (const s of [-1, 1]) { const p = mesh(new THREE.SphereGeometry(0.08, 14, 10), mat('#ffffff', 0.7), c.pockets, [s * 0.36, 0.4, 0.2]); p.scale.set(0.9, 1.2, 0.4) }
+  c.headPivot = group(c.sq, [0, 0.95, 0])
+  c.hc = group(c.headPivot, [0, 0.22, 0.02])
+  const head = mesh(new THREE.SphereGeometry(0.36, 48, 32), skinM, c.hc); head.scale.set(1.22, 0.82, 0.95)
+  for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.14, 24, 16), skinM, c.hc, [s * 0.2, 0.16, 0.07])
+  c.face = makeFace(c.hc, { eyes: [[-0.2, 0.2, 0.13], [0.2, 0.2, 0.13]], eyeR: 0.13, iris: '#e0a400', skin, browR: 0.017,
+    browLen: 0.1, browColor: '#1f5a2a', browBase: 0.88, browK: 0.3, browZ: 0.66, mouth: [0, -0.1, 0.31], mouthTilt: 0.25, mw: 0.19 })
+  for (const s of [-1, 1]) { const ch = mesh(new THREE.SphereGeometry(0.05, 16, 10), mat('#ff9eb8', 0.6), c.hc, [s * 0.3, -0.05, 0.22], false); ch.scale.z = 0.4; ch.rotation.y = s * 0.8 }
+  c.beard = mesh(new THREE.ConeGeometry(0.09, 0.2, 16), mat('#e9e9e9', 0.9), c.hc, [0, -0.3, 0.24]); c.beard.rotation.x = Math.PI
+  makeArms(c, c.sq, [[-0.39, 0.8, 0.04], [0.39, 0.8, 0.04]], 0.06, 0.26, 0.08, skinM)
+  return c
+}
+const pip = makePip(), frog = makeFrog()
+
+function poseChar(c, P) {
+  c.root.position.set(...P.pos); c.root.rotation.y = P.rotY || 0
+  const s = P.squash || 1
+  c.sq.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s))
+  c.sq.rotation.set(P.lean || 0, 0, P.roll || 0)
+  c.headPivot.rotation.set(P.nod || 0, P.turn || 0, P.tilt || 0)
+  c.arms.forEach((a, i) => { const [r, f] = (P.arms || [[0, 0], [0, 0]])[i]; a.pv.rotation.set(-f, 0, a.side * (0.35 + r)) })
+}
+const headPos = (c, off = [0, 0, 0]) => { c.root.updateMatrixWorld(true); return c.hc.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(...off)) }
+
+// ---------------- money, pizza, bill, weather ----------------
+const goldM = mat('#ffc23a', 0.28, { metalness: 0.85 })
+const coinGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.014, 22)
+const PILE_R = 0.8, PILE_H = 0.5
+const pile = group(scene, [0.15, 0, 0])
+const domeM = mesh(new THREE.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2), goldM, pile); domeM.scale.set(PILE_R * 0.95, PILE_H - 0.03, PILE_R * 0.95); domeM.material = mat('#c98a1a', 0.5, { metalness: 0.6 })
+{
+  const N = 1500, im = new THREE.InstancedMesh(coinGeo, goldM, N), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler()
+  for (let i = 0; i < N; i++) {
+    const out = i > 1380
+    const r = out ? PILE_R * (0.95 + 0.5 * hash(i * 3 + 1)) : PILE_R * Math.sqrt(hash(i * 3 + 1)) * 0.99
+    const a = Math.PI * 2 * hash(i * 3 + 2)
+    const y = out ? 0.008 : PILE_H * (1 - (r / PILE_R) ** 2) + 0.004
+    const slope = out ? 0 : Math.atan(2 * PILE_H * r / PILE_R ** 2) * 0.8
+    e.set((hash(i * 5) - 0.5) * 0.5 + Math.cos(a) * 0, hash(i * 7) * 6.28, 0, 'YXZ')
+    q.setFromEuler(new THREE.Euler(slope * Math.sin(a) + (hash(i * 5) - 0.5) * 0.4, 0, -slope * Math.cos(a) + (hash(i * 9) - 0.5) * 0.4))
+    m4.compose(new THREE.Vector3(r * Math.cos(a), y, r * Math.sin(a)), q, new THREE.Vector3(1, 1, 1))
+    im.setMatrixAt(i, m4)
+  }
+  im.castShadow = true; im.receiveShadow = true
+  pile.add(im)
+}
+const pileTop = () => PILE_H * pile.scale.y
+function pileY(x, z) {
+  if (!pile.visible) return 0
+  const dx = (x - pile.position.x) / pile.scale.x, dz = (z - pile.position.z) / pile.scale.z, r = Math.hypot(dx, dz)
+  return r < PILE_R ? PILE_H * pile.scale.y * (1 - (r / PILE_R) ** 2) : 0
+}
+// falling coins
+const RAIN_N = 110
+const rainCoins = new THREE.InstancedMesh(coinGeo, goldM, RAIN_N); rainCoins.castShadow = true
+rainCoins.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(rainCoins)
+const _m4 = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3()
+function coinRain(u, cx, cz, rMin, rMax, span, count, exclude) {
+  for (let i = 0; i < RAIN_N; i++) {
+    const ts = hash(i * 13.7) * span, a = hash(i * 3.1) * Math.PI * 2, r = lerp(rMin, rMax, Math.sqrt(hash(i * 5.9)))
+    const x = cx + r * Math.cos(a), z = cz + r * Math.sin(a)
+    const tau = u - ts
+    let vis = i < count && tau >= 0
+    if (exclude && Math.hypot(x - exclude[0], z - exclude[1]) < exclude[2]) vis = false
+    const rest = pileY(x, z) + 0.008
+    const y = Math.max(rest, 2.6 - 4.9 * tau * tau)
+    const spin = y > rest ? tau * (8 + 6 * hash(i)) : 0
+    _q.setFromEuler(new THREE.Euler(spin + hash(i * 2) * 3, hash(i * 4) * 6, y > rest ? spin * 0.6 : (hash(i * 8) - 0.5) * 0.4))
+    _m4.compose(_p.set(x, y, z), _q, _s.setScalar(vis ? 1 : 0))
+    rainCoins.setMatrixAt(i, _m4)
+  }
+  rainCoins.instanceMatrix.needsUpdate = true
+}
+// sparkles
+const sparkles = [0, 1, 2, 3, 4, 5, 6].map((i) => mesh(new THREE.OctahedronGeometry(0.035), new THREE.MeshBasicMaterial({ color: '#fffbe0' }), scene, [0, 0, 0], false))
+function sparkle(t, center, rad) {
+  sparkles.forEach((s, i) => {
+    const a = hash(i * 3) * 6.28, r = rad * (0.5 + 0.5 * hash(i * 7))
+    s.visible = true
+    const ph = (t * 1.3 + hash(i)) % 1
+    s.scale.set(1, 1, 1).multiplyScalar(Math.max(0.001, Math.sin(ph * Math.PI)) * 1.2); s.scale.y *= 2.2
+    s.position.set(center[0] + r * Math.cos(a), center[1] + hash(i * 11) * rad * 0.8, center[2] + r * Math.sin(a) * 0.6)
+    s.rotation.y = t * 2
+  })
+}
+// pizza
+const pizza = group(scene)
+const crustM = mat('#efb44f', 0.7), cheeseM = mat('#ffd447', 0.55), pepM = mat('#c9402c', 0.55)
+mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.028, 32), crustM, pizza)
+mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.012, 32), cheeseM, pizza, [0, 0.016, 0])
+for (let i = 0; i < 7; i++) { const a = i * 0.9 + 0.3, r = i === 0 ? 0 : 0.09; mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.01, 16), pepM, pizza, [r * Math.cos(a), 0.024, r * Math.sin(a)], false) }
+const fuzz = group(pizza)
+for (let i = 0; i < 16; i++) { const a = hash(i) * 6.28, r = 0.14 * Math.sqrt(hash(i + 9)); mesh(new THREE.SphereGeometry(0.018 + 0.015 * hash(i + 3), 10, 8), mat(i % 2 ? '#d7f5b0' : '#8ccf55', 0.95), fuzz, [r * Math.cos(a), 0.028, r * Math.sin(a)], false) }
+const C_CRUST = [new THREE.Color('#efb44f'), new THREE.Color('#7f9a3a')], C_CHEESE = [new THREE.Color('#ffd447'), new THREE.Color('#9ccc3a')], C_PEP = [new THREE.Color('#c9402c'), new THREE.Color('#5d7a28')]
+function pizzaGreen(g) { crustM.color.lerpColors(...C_CRUST, g); cheeseM.color.lerpColors(...C_CHEESE, g); pepM.color.lerpColors(...C_PEP, g); fuzz.visible = g > 0.5 }
+// flies
+const flies = [0, 1, 2].map(() => {
+  const g = group(scene)
+  mesh(new THREE.SphereGeometry(0.022, 10, 8), BLACK, g, [0, 0, 0], false)
+  for (const s of [-1, 1]) { const w = mesh(new THREE.SphereGeometry(0.02, 8, 6), new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.7 }), g, [s * 0.018, 0.015, 0], false); w.scale.set(1.2, 0.3, 0.7) }
+  return g
+})
+// rain cloud
+const cloud = group(scene)
+const cloudGM = mat('#7c8494', 0.9)
+;[[0, 0, 0, 0.2], [0.18, -0.03, 0, 0.15], [-0.18, -0.04, 0.02, 0.14], [0.06, 0.1, -0.02, 0.15], [-0.08, 0.07, 0.05, 0.12]].forEach(([x, y, z, r]) => mesh(new THREE.SphereGeometry(r, 16, 12), cloudGM, cloud, [x, y, z], false))
+const DROPS = 26
+const drops = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.005, 0.005, 0.09, 5), new THREE.MeshStandardMaterial({ color: '#7fc6ff', roughness: 0.2 }), DROPS)
+drops.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(drops)
+function rainDrops(u, cx, cy, cz) {
+  for (let i = 0; i < DROPS; i++) {
+    const ph = ((u * 1.6 + hash(i * 3)) % 1), x = cx + (hash(i * 7) - 0.5) * 0.42, z = cz - 0.2 + hash(i * 11) * 0.24
+    _m4.compose(_p.set(x, cy - 0.1 - ph * (cy - 0.05), z), _q.identity(), _s.setScalar(1))
+    drops.setMatrixAt(i, _m4)
+  }
+  drops.instanceMatrix.needsUpdate = true
+}
+// bill
+const billTex = textTexture(256, 512, (g, w, h) => {
+  g.fillStyle = '#fffdf6'; g.fillRect(0, 0, w, h)
+  g.fillStyle = '#333'; g.font = `bold 38px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'middle'
+  g.font = `bold 27px ${FONT}`; for (let i = 0; i < 4; i++) { const y = 64 + i * 128; g.textAlign = 'left'; g.fillText('1 HOUR', 16, y); g.fillStyle = '#d4262e'; g.textAlign = 'right'; g.fillText('1 COIN', w - 16, y); g.fillStyle = '#333' }
+  g.strokeStyle = '#d9d2c3'; g.lineWidth = 3; for (let i = 1; i <= 4; i++) { g.beginPath(); g.moveTo(10, i * 128); g.lineTo(w - 10, i * 128); g.stroke() }
+})
+billTex.wrapS = billTex.wrapT = THREE.RepeatWrapping
+const billM = new THREE.MeshStandardMaterial({ map: billTex, roughness: 0.8, side: THREE.DoubleSide })
+const bill = group(scene)
+const billRoll = mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.26, 20), mat('#fffdf6', 0.8), bill); billRoll.rotation.z = Math.PI / 2
+const billHang = mesh(new THREE.PlaneGeometry(0.24, 1), billM, bill, [0, 0, 0], false)
+const billFloor = mesh(new THREE.PlaneGeometry(0.24, 1), billM.clone(), bill, [0, 0, 0], false)
+billFloor.material.map = billTex.clone(); billFloor.material.map.needsUpdate = true
+const frogPaper = mesh(new THREE.PlaneGeometry(0.5, 0.36), new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide, map: textTexture(512, 368, (g, w, h) => {
+  g.fillStyle = '#fffdf6'; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle'
+  g.fillStyle = '#333'; g.font = `bold 52px ${FONT}`; g.fillText('TOTAL', w / 2, 60)
+  g.fillStyle = '#d4262e'; g.font = `bold 120px ${FONT}`; g.fillText('96 HRS', w / 2, 180)
+  g.fillStyle = '#333'; g.font = `bold 50px ${FONT}`; g.fillText('+ TIP', w / 2, 300)
+}) }), frog.sq, [0, 0.5, 0.5], false)
+frogPaper.rotation.x = -0.25
+
+// ---------------- overlays ----------------
+const capEl = document.getElementById('cap'), dayEl = document.getElementById('day'), flashEl = document.getElementById('flash'), speedEl = document.getElementById('speed')
+let lastCap = null
+function captions(t) {
+  const c = TL.captions.find((c) => t >= c.start && t < c.end)
+  if (!c) { capEl.innerHTML = ''; lastCap = null; return }
+  if (c !== lastCap) { capEl.innerHTML = c.words.map((w) => w.key ? `<span class="k">${w.w}</span>` : w.w).join(' '); lastCap = c }
+  const k = clamp((t - c.start) / 0.12)
+  const s = k < 1 ? lerp(0.72, 1.06, easeOut(k)) : lerp(1.06, 1, clamp((t - c.start - 0.12) / 0.08))
+  capEl.style.transform = `scale(${s.toFixed(3)})`
+}
+function envAt(who, t) {
+  for (const l of TL.lines) if (l.who === who && t >= l.start && t < l.end) {
+    const i = (t - l.start) * TL.fps, a = l.env[Math.floor(i)] || 0, b = l.env[Math.floor(i) + 1] || 0
+    return lerp(a, b, i - Math.floor(i))
+  }
+  return 0
+}
+const blink = (t, off) => { const ph = (t + off) % 3.1; return ph < 0.15 ? Math.sin((ph / 0.15) * Math.PI) : 0 }
+const shotById = (id) => TL.shots.find((s) => s.id === id)
+const lineL = (id, shot) => { const l = TL.lines.find((l) => l.id === id); return { s: l.start - shot.start, e: l.end - shot.start } }
+
+// ---------------- camera ----------------
+function camFrom(spec) {
+  const fov = spec.fov || 35
+  const dist = spec.w / (2 * Math.tan((fov * Math.PI) / 360) * (W / H))
+  const tg = new THREE.Vector3(...spec.tgt)
+  const cp = Math.cos(spec.pitch || 0)
+  return { pos: new THREE.Vector3(tg.x + dist * Math.sin(spec.yaw) * cp, tg.y + dist * Math.sin(spec.pitch || 0), tg.z + dist * Math.cos(spec.yaw) * cp), tg, fov, roll: spec.roll || 0 }
+}
+function mixCam(a, b, k) {
+  const o = {}
+  for (const key of ['yaw', 'pitch', 'w', 'fov', 'roll']) o[key] = lerp(a[key] ?? (key === 'fov' ? 35 : 0), b[key] ?? (key === 'fov' ? 35 : 0), k)
+  o.tgt = a.tgt.map((x, i) => lerp(x, b.tgt[i], k))
+  return o
+}
+function setCamera(spec, t, shake = 0) {
+  const c = camFrom(spec)
+  if (shake > 0) {
+    c.pos.x += shake * (Math.sin(t * 61) + 0.6 * Math.sin(t * 97)); c.pos.y += shake * (Math.sin(t * 73 + 1) + 0.5 * Math.sin(t * 41))
+    c.tg.x += shake * 0.5 * Math.sin(t * 57)
+  }
+  camera.fov = c.fov; camera.updateProjectionMatrix()
+  camera.position.copy(c.pos); camera.up.set(Math.sin(c.roll), Math.cos(c.roll), 0); camera.lookAt(c.tg)
+  sky.position.copy(camera.position)
+}
+
+// ---------------- scene state ----------------
+const DAY = { top: new THREE.Color('#58b4ff'), bot: new THREE.Color('#e4f5ff') }, NIGHT = { top: new THREE.Color('#0c1640'), bot: new THREE.Color('#3b3f8c') }
+function daylight(k) { // 1 = day, 0 = night
+  skyU.top.value.lerpColors(NIGHT.top, DAY.top, k); skyU.bot.value.lerpColors(NIGHT.bot, DAY.bot, k)
+  scene.fog.color.copy(skyU.bot.value)
+  key.intensity = lerp(0.35, 2.7, k); hemi.intensity = lerp(0.5, 1.0, k); rim.intensity = lerp(1.2, 1.7, k)
+  key.color.set(k > 0.5 ? '#fff0d6' : '#b8c8ff')
+}
+function reset() {
+  daylight(1)
+  pile.visible = false; pile.scale.setScalar(1); pile.position.set(0.15, 0, 0)
+  rainCoins.visible = false; sparkles.forEach((s) => (s.visible = false))
+  pizza.visible = false; pizzaGreen(0); pizza.scale.setScalar(1); flies.forEach((f) => (f.visible = false))
+  cloud.visible = false; drops.visible = false
+  bill.visible = false; frogPaper.visible = false
+  pip.root.visible = true; frog.root.visible = true; house.visible = true
+  pip.cap.visible = true; pip.cap.scale.setScalar(1); pip.hat.visible = false; pip.medal.visible = false; pip.pizzaBox.visible = false; pip.coin.visible = false
+  pip.pizzaBox.position.y = 0.62; pip.ant.visible = true
+  sign.visible = true; signBoard.scale.setScalar(1)
+  frog.beard.visible = false; frog.beard.scale.setScalar(1); frog.pockets.visible = false
+  dayEl.style.opacity = 0; flashEl.style.opacity = 0; speedEl.style.opacity = 0
+}
+const PIP_HEAD = 0.51
+// default poses
+const pipP = (o = {}) => ({ pos: [0, 0, 0], rotY: 0, squash: 1, lean: 0, tilt: 0, nod: 0, turn: 0, arms: [[0, 0.2], [0, 0.2]], ...o })
+const frogP = (o = {}) => ({ pos: [0.4, 0, -4.25], rotY: 0, squash: 1, lean: 0, tilt: 0, nod: 0, turn: 0, arms: [[0, 0.1], [0, 0.1]], ...o })
+const rich = () => { pile.visible = true; pip.cap.visible = false; pip.hat.visible = true; pip.medal.visible = true; pip.ant.visible = false }
+
+// ---------------- shots ----------------
+// Each returns { pip, frog, pipFace, frogFace, cam, shake }
+const SHOTS = {
+  1(u, D, t) { // hook: rich Pip on his pile
+    rich()
+    const land = u < 0.1 ? 0.16 * (1 - (u / 0.1) ** 2) : 0
+    const sq = u < 0.1 ? 1.1 : 1 - 0.24 * Math.exp(-(u - 0.1) * 8) * Math.cos((u - 0.1) * 20)
+    const P = pipP({ pos: [0.15, pileTop() - 0.02 + land, 0], rotY: 0.5, squash: sq, tilt: 0.1 * Math.sin(u * 2.4), arms: [[-0.35, 0.95], [-0.35, 0.95]] })
+    rainCoins.visible = true; coinRain(u + 0.6, 0.15, 0, 0.45, 1.3, 1.6, 30)
+    sparkle(t, [0.15, 0.5, 0], 0.8)
+    return { pip: P, pipFace: { lid: [0.3, 0.3], browRaise: [0.02, 0.3], browTilt: -0.05, smile: 0.85 },
+      cam: { yaw: kf(u / D, [[0, 0.22], [1, 0.08]]), pitch: 0.05, w: kf(u / D, [[0, 0.7], [1, 0.6]]), head: 'pip', off: [0, -0.07, 0] } }
+  },
+  2(u, D, t, S) { // broke, rain cloud
+    const L3 = lineL('L03', S)
+    cloud.visible = drops.visible = true
+    cloud.position.set(0.02, 1.2 + 0.02 * Math.sin(u * 3), 0.1); rainDrops(u, 0.02, 1.15, 0.1)
+    pip.coin.visible = true
+    const sniff = Math.exp(-Math.max(0, u - L3.s) * 6) * Math.sin(Math.max(0, u - L3.s) * 30) * 0.03
+    const P = pipP({ rotY: 0.4, squash: 0.96 + sniff, nod: 0.12, tilt: -0.08 + 0.04 * Math.sin(u * 2), arms: [[-0.1, 0.1], [0.45, 1.15]] })
+    const lookCoin = u < L3.s
+    const late = u > L3.s - 0.05
+    const camA = { tgt: [-0.22, 0.6, -0.25], yaw: kf(u, [[0, 0.42], [L3.s, 0.3]]), pitch: 0.1, w: kf(u, [[0, 1.45], [L3.s, 1.32]]) }
+    const camB = { head: 'pip', off: [0, -0.07, 0], yaw: 0.12, pitch: 0.04, w: kf(u, [[L3.s, 0.66], [D, 0.6]]) }
+    return { pip: P, pipFace: { lid: [0.34, 0.34], browTilt: -0.42, browRaise: 0.12, smile: -0.65, look: lookCoin ? 'coin' : 'cam', lookBias: lookCoin ? [0, -0.1] : [0, 0] },
+      cam: camA, cam2: camB, camBlend: late ? easeOut((u - L3.s + 0.05) / 0.16) : 0 }
+  },
+  3(u, D, t, S) { // starts the business, then the proud close-up
+    const L5 = lineL('L05', S)
+    pip.cap.scale.setScalar(Math.max(0.001, easeOutBack((u - 0.12) / 0.25)))
+    pip.pizzaBox.visible = u > 0.35
+    pip.pizzaBox.position.y = 0.62 + Math.max(0, 0.5 * (1 - easeOut((u - 0.35) / 0.18)))
+    const sb = u < 0.55 ? 0.001 : easeOutBack((u - 0.55) / 0.35)
+    signBoard.scale.setScalar(Math.max(0.001, sb)); sign.scale.set(1, Math.max(0.001, clamp((u - 0.5) / 0.1)), 1)
+    const jump = u < 0.12 ? 0 : u < 0.42 ? 0.16 * Math.sin(((u - 0.12) / 0.3) * Math.PI) : 0
+    const sq = u < 0.12 ? lerp(1, 0.84, u / 0.12) : u < 0.42 ? 1.1 : 1 - 0.2 * Math.exp(-(u - 0.42) * 8) * Math.cos((u - 0.42) * 18)
+    const cu = u > L5.s - 0.12
+    const probably = u > L5.e - 0.72
+    let arms = [[1.6 + 0.3 * Math.sin(u * 9), 0.2], [1.6 + 0.3 * Math.sin(u * 9 + 1), 0.2]]
+    if (cu) arms = probably ? [[0.1, 0.3], [0.2, 0.5]] : [[0.2, 0.3], [2.5 + 0.08 * Math.sin(u * 14), 0.1]]
+    const P = pipP({ pos: [0, jump, 0], rotY: cu ? 0.15 : 0.35, squash: sq, tilt: cu ? (probably ? -0.12 : 0.1) : 0.06 * Math.sin(u * 5), arms })
+    const face = probably
+      ? { lid: [0.25, 0.25], browTilt: -0.35, browRaise: 0.1, smile: -0.25, look: 'cam', lookBias: [0.75, 0.15] }
+      : { lid: [0, 0], browTilt: -0.12, browRaise: 0.32, smile: 0.95, look: 'cam' }
+    return { pip: P, pipFace: face,
+      cam: { tgt: [0.26, 0.36, -0.35], yaw: kf(u, [[0, 0.15], [L5.s, 0.05]]), pitch: 0.08, w: kf(u, [[0, 1.4], [L5.s, 1.28]]) },
+      cam2: { head: 'pip', off: [0, -0.04, 0], yaw: -0.22, pitch: -0.2, w: kf(u, [[L5.s, 0.66], [D, 0.58]]) },
+      camBlend: cu ? easeOut((u - L5.s + 0.12) / 0.16) : 0 }
+  },
+  4(u, D, t, S) { // first order: Pip sets off, the frog yells from his door
+    const L7 = lineL('L07', S)
+    pip.pizzaBox.visible = true
+    const z = -0.2 - 0.25 * clamp(u / D)
+    const P = pipP({ pos: [0.35, 0.01 * Math.abs(Math.sin(u * 7)), z], rotY: Math.PI, squash: 1 + 0.03 * Math.sin(u * 7), turn: kf(u, [[0, 0], [0.3, -0.9], [1.3, -0.9], [1.7, 0]]), tilt: 0.1 })
+    const yell = u > L7.s - 0.1
+    const F = frogP({ arms: yell ? [[1.5 + 0.25 * Math.sin(u * 22), 0.4], [1.5 + 0.25 * Math.sin(u * 22 + 2), 0.4]] : [[0, 0.1], [2.3 + 0.35 * Math.sin(u * 10), 0.15]], squash: yell ? 1 + 0.04 * Math.sin(u * 22) : 1, tilt: yell ? 0 : 0.12 })
+    return { pip: P, frog: F,
+      pipFace: { lid: [0, 0], browTilt: 0.2, browRaise: 0.1, smile: 0.6, look: 'cam' },
+      frogFace: yell ? { lid: [0.1, 0.1], browTilt: 0.45, smile: -0.5, look: 'cam' } : { lid: [0, 0], browRaise: 0.3, smile: 0.8, look: 'cam' },
+      cam: { tgt: [0.3, 0.6, -1.9], yaw: kf(u, [[0, -0.22], [L7.s, -0.3]]), pitch: 0.17, w: kf(u, [[0, 2.3], [L7.s, 2.1]]) },
+      cam2: { head: 'frog', off: [0, -0.1, 0], yaw: -0.15, pitch: 0.06, w: 1.4 }, camBlend: yell ? easeOut((u - L7.s + 0.1) / 0.3) : 0 }
+  },
+  5(u, D, t) { // frog close-up: starving
+    const g = Math.exp(-u * 2.5)
+    const F = frogP({ squash: 1 + 0.05 * Math.sin(u * 28) * g, tilt: 0.08 * Math.sin(u * 6), arms: [[-0.45, 1.0], [-0.45, 1.0]], nod: -0.05 })
+    frog.belly.scale.set(1 + 0.06 * Math.sin(u * 30) * g, 1.05, 0.65)
+    return { frog: F, frogFace: { lid: [0.18, 0.18], browTilt: 0.5, browRaise: 0.05, smile: -0.6, look: 'cam' },
+      cam: { head: 'frog', off: [0, -0.12, 0], yaw: kf(u / D, [[0, 0.14], [1, 0.04]]), pitch: 0.03, w: kf(u / D, [[0, 1.3], [1, 1.15]]) }, shake: 0.012 * g }
+  },
+  6(u, D, t, S) { // time-lapse: four days
+    const L10 = lineL('L10', S)
+    const p = u / D
+    const dayP = clamp(u / (L10.s + 0.2)) * 4
+    daylight(0.5 + 0.5 * Math.cos(dayP * Math.PI * 2))
+    const ticks = TL.events.dayTicks.filter((x) => x <= t + 1e-6).length
+    dayEl.textContent = 'DAY ' + Math.max(1, Math.min(4, ticks)); dayEl.style.opacity = 1
+    pip.pizzaBox.visible = true
+    const z = lerp(-0.3, -3.3, clamp(u / (L10.s + 0.1)))
+    const P = pipP({ pos: [0.4, 0, z], rotY: Math.PI, squash: 1 + 0.04 * Math.sin(u * 20), turn: 0 })
+    const slump = clamp(u / (L10.s + 0.1))
+    frog.beard.visible = true; frog.beard.scale.setScalar(Math.max(0.001, slump))
+    const talk = u > L10.s - 0.1
+    const F = frogP({ squash: 1 - 0.14 * slump, nod: talk ? 0.15 : 0.4 * slump, tilt: 0.15 * slump, arms: [[-0.15, 0.05], [-0.15, 0.05]] })
+    return { pip: P, frog: F,
+      pipFace: { lid: [0.1, 0.1], browTilt: 0.3, smile: 0.2, look: 'frog' },
+      frogFace: { lid: [lerp(0.1, 0.62, slump), lerp(0.1, 0.62, slump)], browTilt: -0.3, browRaise: -0.05, smile: -0.5, look: talk ? 'cam' : null, lookBias: [0, -0.3] },
+      cam: { tgt: [0.35, 0.6, -2.1], yaw: -0.3, pitch: 0.2, w: kf(u, [[0, 2.5], [L10.s, 2.2]]) },
+      cam2: { head: 'frog', off: [0, -0.2, 0], yaw: -0.85, pitch: 0.12, w: kf(u, [[L10.s, 1.6], [D, 1.45]]) }, camBlend: talk ? easeOut((u - L10.s + 0.1) / 0.35) : 0 }
+  },
+  7(u, D, t) { // trip, pizza to the face
+    pip.pizzaBox.visible = true
+    frog.beard.visible = true
+    const lean = kf(u, [[0, 0], [0.08, -0.18], [0.3, 0.55], [0.45, 0.95], [D, 0.9]])
+    const P = pipP({ pos: [0.4, 0, -3.4], rotY: Math.PI, lean, squash: u > 0.4 ? lerp(0.8, 0.9, clamp((u - 0.4) / 0.4)) : 1, arms: [[1.8, 0.8], [1.8, 0.8]] })
+    const t0 = 0.3, t1 = 0.78
+    pizza.visible = u > t0
+    const k = clamp((u - t0) / (t1 - t0))
+    const p0 = new THREE.Vector3(0.4, 0.68, -3.23), p1 = new THREE.Vector3(0.4, 1.16, -3.86)
+    pizza.position.lerpVectors(p0, p1, k); pizza.position.y += 0.45 * Math.sin(k * Math.PI)
+    if (k < 1) pizza.rotation.set(k * Math.PI * 2.5 + Math.PI / 2, 0, 0.4 * k)
+    else { pizza.rotation.set(Math.PI / 2, 0, 0.15); pizza.scale.set(1.15, 0.6, 1.15) }
+    const hit = u >= t1
+    const F = frogP({ nod: hit ? -0.25 + 0.05 * Math.sin(u * 30) : 0, arms: hit ? [[1.4 + 0.5 * Math.sin(u * 25), 0.8], [1.4 + 0.5 * Math.sin(u * 25 + 1.5), 0.8]] : [[0, 0.1], [0, 0.1]], squash: hit ? 0.95 : 1 })
+    return { pip: P, frog: F,
+      pipFace: { lid: [0, 0], browRaise: 0.4, browTilt: -0.3, smile: 0, open: u > 0.1 ? 0.6 : 0, pupil: 0.7, look: 'pizza' },
+      frogFace: { lid: [0, 0], browRaise: 0.35, smile: 0.2, open: hit ? 0 : 0.3, look: 'pizza' },
+      cam: { tgt: [0.4, 0.72, -3.8], yaw: 1.25, pitch: 0.1, w: kf(u / D, [[0, 1.75], [1, 1.62]]), fov: 50 }, shake: hit ? 0.03 * Math.exp(-(u - t1) * 6) : 0 }
+  },
+  8(u, D, t) { // it's green
+    frog.beard.visible = true
+    pizza.visible = true; pizzaGreen(1)
+    const F = frogP({ tilt: -0.12 + 0.05 * Math.sin(u * 4), nod: 0.05, arms: [[0.1, 0.3], [0.1, 0.3]] })
+    poseChar(frog, F)
+    const hp = headPos(frog)
+    pizza.scale.setScalar(1.25); pizza.position.set(hp.x + 0.08, hp.y + 0.27, hp.z + 0.1); pizza.rotation.set(0.75, 0.2, -0.3)
+    flies.forEach((f, i) => { f.visible = true; const a = u * (5 + i) + i * 2.1; f.position.set(hp.x + 0.42 * Math.cos(a), hp.y + 0.35 + 0.12 * Math.sin(a * 1.7), hp.z + 0.3 * Math.sin(a)); f.rotation.y = -a })
+    return { frog: F, frogFace: { lid: [0.32, 0.5], browTilt: 0.4, browRaise: [0.12, -0.05], smile: -0.85, look: u < 0.3 ? 'pizza' : 'cam', lookBias: u < 0.3 ? [0, 0.4] : [0, 0] },
+      cam: { head: 'frog', off: [0, 0.0, 0], yaw: kf(u / D, [[0, -0.16], [1, -0.06]]), pitch: 0.06, w: kf(u / D, [[0, 1.35], [1, 1.22]]) } }
+  },
+  9(u, D, t, S) { // the bill, from the frog's point of view
+    const L14 = lineL('L14', S)
+    frog.root.visible = false; house.visible = false; sign.visible = false
+    pip.pizzaBox.visible = true
+    const P = pipP({ pos: [0.4, 0, -3.4], rotY: Math.PI, nod: -0.25, tilt: 0.12 * Math.sin(u * 2), arms: [[0.35, 1.25], [0.35, 1.25]] })
+    poseChar(pip, P); pip.root.updateMatrixWorld(true)
+    const h0 = pip.arms[0].hand.getWorldPosition(new THREE.Vector3()), h1 = pip.arms[1].hand.getWorldPosition(new THREE.Vector3())
+    const rollP = h0.clone().add(h1).multiplyScalar(0.5).add(new THREE.Vector3(0, 0.01, -0.03))
+    bill.visible = true
+    billRoll.position.copy(rollP)
+    const L = Math.max(0.001, 3.2 * easeOut((u - 0.2) / 1.6) + 0.6 * clamp((u - L14.s) / 1.0))
+    billHang.position.set(rollP.x, rollP.y / 2, rollP.z - 0.03); billHang.scale.y = rollP.y; billHang.rotation.set(0, Math.PI, 0)
+    billHang.material.map.repeat.set(1, rollP.y / 0.5)
+    billFloor.rotation.set(-Math.PI / 2, 0, Math.PI); billFloor.scale.y = L
+    billFloor.position.set(rollP.x, 0.016, rollP.z - 0.03 - L / 2)
+    billFloor.material.map.repeat.set(1, L / 0.5); billFloor.material.map.offset.y = 0
+    const sweet = u < 0.9
+    return { pip: P, pipFace: sweet ? { lid: [0.98, 0.98], browRaise: 0.25, smile: 1 } : { lid: [0, 0], browRaise: 0.3, browTilt: -0.15, smile: 0.75, look: 'cam' },
+      cam: { head: 'pip', off: [0, -0.05, 0], yaw: Math.PI + 0.12, pitch: 0.5, w: kf(u, [[0, 0.85], [0.9, 0.8]]) },
+      cam2: { tgt: [0.4, 0.2, -4.0], yaw: Math.PI + 0.35, pitch: 0.95, w: kf(u, [[L14.s, 1.6], [D, 1.9]]), fov: 45 },
+      camBlend: u > L14.s - 0.15 ? easeOut((u - L14.s + 0.15) / 0.5) : 0 }
+  },
+  10(u, D, t) { // TWIST: by the hour
+    frog.beard.visible = true
+    frogPaper.visible = true
+    const fr = u < 0.22 ? 0 : u - 0.22
+    const F = frogP({ squash: 1 + 0.05 * Math.exp(-fr * 6) * Math.sin(fr * 30), nod: -0.12, arms: [[-0.05, 1.05], [-0.05, 1.05]], tilt: 0.04 * Math.sin(fr * 5) })
+    flashEl.style.opacity = clamp(1 - u / 0.3).toFixed(3)
+    speedEl.style.opacity = (0.6 * clamp(1 - u / 1.0)).toFixed(3)
+    return { frog: F, frogFace: { lid: [-0.2, -0.2], eyeScale: 1.25, pupil: 0.5, browRaise: 0.65, browTilt: -0.3, smile: 0.1, open: 0.95, look: 'cam' }, openMin: 0.75,
+      cam: { head: 'frog', off: [0, -0.1, 0], yaw: 0, pitch: 0.03, w: kf(u, [[0, 2.8], [0.26, 1.2], [D, 1.08]]) }, shake: u < 0.5 ? 0.012 * (1 - u / 0.5) : 0 }
+  },
+  11(u, D, t) { // 96 hours plus tip: coins rain on Pip
+    pile.visible = true; pile.position.set(0.55, 0, -0.55); pile.scale.setScalar(Math.max(0.001, lerp(0.25, 0.6, u / D)))
+    rainCoins.visible = true; coinRain(u, 0.1, 0, 0.3, 1.2, D * 0.85, RAIN_N, [0, 0.05, 0.42])
+    const P = pipP({ rotY: 0.4, tilt: 0.12 + 0.05 * Math.sin(u * 3), arms: [[0.9, 0.7], [0.9, 0.7]], squash: 1 + 0.02 * Math.sin(u * 8) })
+    sparkle(t, [0.1, 0.4, 0], 0.7)
+    return { pip: P, pipFace: { lid: [0.32, 0.32], browRaise: [0.0, 0.3], browTilt: 0.05, smile: 0.85, look: 'cam' },
+      cam: { head: 'pip', off: [0, -0.07, 0], yaw: kf(u / D, [[0, 0.28], [1, 0.12]]), pitch: 0.06, w: kf(u / D, [[0, 0.74], [1, 0.62]]) } }
+  },
+  12(u, D, t, S) { // retired; the frog wants a refund
+    const L18 = lineL('L18', S)
+    rich(); pile.scale.setScalar(1.3)
+    const P = pipP({ pos: [0.15, pileTop() - 0.03, 0], lean: -0.22, tilt: 0.1, arms: [[2.7, -0.5], [2.7, -0.5]] })
+    frog.pockets.visible = true; frog.beard.visible = true
+    const angry = u > L18.s - 0.1
+    const F = frogP({ pos: [-0.8, 0, 0.9], rotY: 1.15, squash: angry ? 1 + 0.03 * Math.sin(u * 20) : 0.95, nod: angry ? -0.05 : 0.2,
+      arms: angry ? [[1.4 + 0.3 * Math.sin(u * 20), 0.5], [1.4 + 0.3 * Math.sin(u * 20 + 2), 0.5]] : [[-0.1, 0.0], [-0.1, 0.0]] })
+    sparkle(t, [0.15, 0.6, 0], 1.0)
+    return { pip: P, frog: F, pipFace: { lid: [0.55, 0.55], browRaise: 0.1, smile: 0.9, look: angry ? 'frog' : null, lookBias: [0, 0.3] },
+      frogFace: angry ? { lid: [0.1, 0.1], browTilt: 0.5, smile: -0.5, look: 'pip' } : { lid: [0.3, 0.3], browTilt: -0.4, browRaise: 0.1, smile: -0.7, look: 'pip' },
+      cam: { tgt: kf(u, [[0, [0.15, 1.0, 0.05]], [1.0, [-0.28, 0.82, 0.35]]]), yaw: kf(u, [[0, 0.3], [1.0, 0.42]]), pitch: kf(u, [[0, 0.06], [1.0, 0.24]]), w: kf(u, [[0, 0.9], [1.0, 2.15], [D, 2.0]]), fov: 42 } }
+  },
+  13(u, D, t) { // refunds take six weeks
+    rich(); pile.scale.setScalar(1.3)
+    frog.pockets.visible = true; frog.beard.visible = true
+    const P = pipP({ pos: [0.15, pileTop() - 0.03, 0], lean: -0.04, tilt: -0.12 + 0.05 * Math.sin(u * 3), turn: -0.25, arms: [[2.7, -0.5], [2.7, -0.5]] })
+    sparkle(t, [0.15, 0.7, 0], 0.9)
+    return { pip: P, frog: frogP({ pos: [-0.8, 0, 0.9], rotY: 1.15 }), pipFace: { lid: [0.4, 0.4], browRaise: [0.22, 0.0], browTilt: -0.05, smile: 0.8, look: u < D - 0.45 ? 'frog' : 'cam' },
+      cam: { head: 'pip', off: [0, -0.06, 0], yaw: kf(u / D, [[0, -0.32], [1, -0.2]]), pitch: 0.06, w: kf(u / D, [[0, 0.72], [1, 0.64]]) } }
+  },
+  14(u, D, t) { // wink -> loops to shot 1
+    rich()
+    const wink = u > D - 0.6
+    const P = pipP({ pos: [0.15, pileTop() - 0.02, 0], rotY: 0.5, tilt: wink ? 0.18 : 0.1 * Math.sin(u * 2.4), arms: [[-0.35, 0.95], [-0.35, 0.95]] })
+    sparkle(t, [0.15, 0.5, 0], 0.8)
+    const wl = wink ? clamp((u - (D - 0.6)) / 0.1) : 0
+    return { pip: P, pipFace: { lid: [lerp(0.3, 1, wl), lerp(0.3, 0.1, wl)], browRaise: [lerp(0.02, -0.1, wl), 0.3], browTilt: -0.05, smile: wink ? 1 : 0.85, look: 'cam' },
+      cam: { head: 'pip', off: [0, -0.07, 0], yaw: kf(u / D, [[0, 0.04], [1, 0.2]]), pitch: 0.05, w: kf(u / D, [[0, 0.6], [1, 0.69]]) } }
+  },
+}
+
+function resolveCam(spec) {
+  if (!spec) return null
+  if (spec.head) {
+    const c = spec.head === 'pip' ? pip : frog
+    const hp = headPos(c, spec.off || [0, 0, 0])
+    return { ...spec, tgt: [hp.x, hp.y, hp.z] }
+  }
+  return spec
+}
+
+window.render = (t) => {
+  t = Math.min(t, TL.duration - 1e-4)
+  const S = TL.shots.find((s) => t >= s.start && t < s.end) || TL.shots[TL.shots.length - 1]
+  const u = t - S.start, D = S.end - S.start
+  reset()
+  // characters not in a shot get parked off-stage defaults
+  poseChar(pip, pipP()); poseChar(frog, frogP())
+  const r = SHOTS[S.id](u, D, t, S)
+  if (r.pip) poseChar(pip, r.pip)
+  if (r.frog) poseChar(frog, r.frog)
+  // idle life
+  pip.antennae.forEach((a, i) => { a.rotation.z = (i ? -1 : 1) * (0.35 + 0.12 * Math.sin(t * 4 + i)); a.rotation.x = 0.1 * Math.sin(t * 3 + i * 2) })
+  pip.sq.scale.y *= 1 + 0.012 * Math.sin(t * 3.3)
+  frog.sq.scale.y *= 1 + 0.012 * Math.sin(t * 2.7 + 1)
+  scene.updateMatrixWorld(true)
+  // camera
+  let cam = resolveCam(r.cam)
+  if (r.cam2 && r.camBlend > 0) cam = mixCam(cam, resolveCam(r.cam2), clamp(r.camBlend))
+  setCamera(cam, t, r.shake || 0)
+  // faces
+  const targets = { cam: camera.position.clone(), pip: headPos(pip), frog: headPos(frog), pizza: pizza.getWorldPosition(new THREE.Vector3()), coin: pip.coin.getWorldPosition(new THREE.Vector3()) }
+  for (const [c, f, who, off] of [[pip, r.pipFace, 'pip', 0.3], [frog, r.frogFace, 'frog', 1.7]]) {
+    const s = { lid: [0.08, 0.08], smile: 0.4, look: 'cam', ...(f || {}) }
+    s.look = s.look ? targets[s.look] : null
+    const b = blink(t, off)
+    if (b > 0) s.lid = (Array.isArray(s.lid) ? s.lid : [s.lid, s.lid]).map((l) => Math.max(l, b))
+    const env = envAt(who, t)
+    s.open = Math.max(s.open || 0, env * 0.95, env > 0.05 && who === 'frog' && r.openMin ? r.openMin : 0)
+    setFace(c.face, s)
+  }
+  captions(t)
+  renderer.render(scene, camera)
+}
+window.render(0)
+</script>
+</body>
+</html>
