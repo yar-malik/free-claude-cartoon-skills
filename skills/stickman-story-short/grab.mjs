@@ -9,7 +9,7 @@ import { chromium } from 'playwright'
 const [file, w, h, fps, secs, out] = process.argv.slice(2)
 if (!out) { console.error('usage: node grab.mjs <page.html> <width> <height> <fps> <seconds> <outDir>'); process.exit(1) }
 fs.mkdirSync(out, { recursive: true })
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--allow-file-access-from-files', '--use-gl=angle', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage({ viewport: { width: +w, height: +h } })
 page.on('console', (m) => { if (m.type() === 'error') console.log('page error:', m.text()) })
 await page.goto('file://' + path.resolve(file))

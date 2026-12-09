@@ -55,6 +55,10 @@ Write story.md as: characters (shape, colour, one prop, voice), places, and a ta
   2 to 4 words at a time, in the lower-middle third, never off the edges (keep 90 px from every side). The key word of
   each line in yellow.
 
+**Make it look like a film: read LOOK.md in this folder and follow all of it** (cinematic.js finish, film lighting, textured
+materials, rounded edges, a full layered set with particles, a moving film camera). A plain box on a flat floor is never
+done. Check one test frame against the bar in LOOK.md section 7 before rendering everything.
+
 ## 4. Frames and the video
 ```
 node grab.mjs index.html 1080 1920 30 <seconds> frames

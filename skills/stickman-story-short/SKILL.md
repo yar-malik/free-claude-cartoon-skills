@@ -53,6 +53,17 @@ Write story.md as: characters (look + one colour + voice), places, and a table o
 - Captions: big, white with a thick black outline, 2 to 4 words at a time, in the lower-middle third, never off the
   edges (keep 90 px from every side). The key word of each line in yellow.
 
+**Make every frame look finished, not like a sketch** (people decide in one frame):
+- Paper feel: a faint paper grain over the whole frame and lines with a little width change, like a real marker.
+- Light: a soft gradient on every background, a soft shadow under every character and prop, and a darker vignette on
+  tense moments. Night scenes get a warm lamp glow on the face.
+- Full rooms: 8-15 drawn props per place (pictures on the wall, a plant, a rug, a clock), a window with something
+  outside. No empty walls.
+- Motion everywhere: a slow camera push or drift in every shot, a punch-in on each reaction, speed lines and dust puffs on
+  moves, a shake on crashes.
+- Check one test frame per place before rendering everything: if it looks like a quick doodle, add light, props and
+  texture first.
+
 ## 4. Frames and the video
 ```
 node grab.mjs index.html 1080 1920 30 <seconds> frames

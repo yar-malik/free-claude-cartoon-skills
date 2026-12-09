@@ -28,11 +28,15 @@ Example: examples/attempt-100/story.md (a noob tries a lava obby for the 100th t
 - Example: examples/attempt-100/build.mjs.
 
 ## 3. The picture: index.html
-- One HTML page with Three.js (three.min.js in the folder) that defines `window.render(t)` and draws the WHOLE picture for
+- One HTML page with Three.js as an ES module (`npm i three`, an import map for "three" and "three/addons/" pointing into node_modules, so LOOK.md's add-ons load) that defines `window.render(t)` and draws the WHOLE picture for
   time t in seconds. No animation loop, no timers: the same t must always give the same frame.
 - Blocky characters: square heads, faces whose eyes and mouth change with the line, swinging arms and legs.
 - Bright colours, a simple set, camera moves per shot, the big caption of the line being spoken.
 - Example: examples/attempt-100/index.html.
+
+**Make it look like a film: read LOOK.md in this folder and follow all of it** (cinematic.js finish, film lighting, textured
+materials, rounded edges, a full layered set with particles, a moving film camera). A plain box on a flat floor is never
+done. Check one test frame against the bar in LOOK.md section 7 before rendering everything.
 
 ## 4. Frames and the video
 ```

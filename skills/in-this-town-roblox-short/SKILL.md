@@ -36,7 +36,7 @@ Write story.md as: characters (look + voice), the town (set), and a table of sho
   audio/mix.wav, voices clearly on top.
 
 ## 3. The picture: index.html
-- One HTML page with Three.js (three.min.js in the folder; download it from a CDN once) that defines `window.render(t)`
+- One HTML page with Three.js as an ES module (`npm i three`, an import map for "three" and "three/addons/" pointing into node_modules, so LOOK.md's add-ons load) that defines `window.render(t)`
   and draws the WHOLE picture for time t in seconds. No animation loop, no timers, no randomness that changes between
   calls: the same t must always give the same frame.
 - Blocky characters: square heads, faces (eyes, brows, mouth) that change with the line, swinging arms and legs,
@@ -46,6 +46,10 @@ Write story.md as: characters (look + voice), the town (set), and a table of sho
 - Every shot moves the camera (push in, pan, orbit, shake on hits). Close-ups fill the frame with the face.
 - Captions: big, white with a thick black outline, 2 to 5 words at a time, in the middle-lower third, never off the edges
   (keep 90 px from every side). The rule word (e.g. "HAIR") in a colour.
+
+**Make it look like a film: read LOOK.md in this folder and follow all of it** (cinematic.js finish, film lighting, textured
+materials, rounded edges, a full layered set with particles, a moving film camera). A plain box on a flat floor is never
+done. Check one test frame against the bar in LOOK.md section 7 before rendering everything.
 
 ## 4. Frames and the video
 ```
