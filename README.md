@@ -7,14 +7,14 @@ and the finished video. From the YouTube channel **Master Claude & Make Money**.
 
 | Skill | What it makes | Video |
 | --- | --- | --- |
-| [roblox-style-cartoon-short](skills/roblox-style-cartoon-short/SKILL.md) | A blocky noob-vs-pro cartoon Short, 1080x1920, with voices and captions | [Watch](https://youtu.be/AnbscnpNpAY) |
+| [roblox-style-cartoon-short](skills/roblox-style-cartoon-short/SKILL.md) | A blocky noob-vs-pro cartoon Short, 1080x1920, with voices and captions | [Watch](https://youtu.be/AnbscnpNpAY) · [Sonnet vs Opus: free page + prompts](https://claudecodexmastery.space/free/sonnet-vs-opus/) |
 | [in-this-town-roblox-short](skills/in-this-town-roblox-short/SKILL.md) | An "In this town..." story Short in a blocky look, from ONE rule: fast narrator, character voices, twist, captions | [Free page + prompts](https://claudecodexmastery.space/free/in-this-town/) |
 | [stickman-story-short](skills/stickman-story-short/SKILL.md) | A funny 2D stickman "story time" Short from ONE idea: first-person narrator, hand-drawn look, faces that react, a twist, captions | [Free page + prompts](https://claudecodexmastery.space/free/stickman/) |
 | [cartoon-3d-short](skills/cartoon-3d-short/SKILL.md) | A 3D cartoon Short with soft, toy-like characters (big eyes, eyebrows that act), no Blender: story, voices, sound, captions, twist | [Free page + prompts](https://claudecodexmastery.space/free/3d-cartoon/) |
 
 Every skill comes with a real example Claude made with it, in [examples/](examples/). For example [Attempt #100](examples/attempt-100/short.mp4),
 [Never trust perfect hair](examples/never-trust-perfect-hair/short.mp4) ("In this town, your hair changes colour to show how you
-really feel"), [The last slice](examples/last-slice/short.mp4) (a stickman Short: "I tried to sneak the last slice of pizza at 3 a.m."), and [Pip Express](examples/pip-express/short.mp4) (a 3D cartoon: "a broke little snail starts a delivery business"; to re-render it, run `npm i` in its folder first).
+really feel"), [The last slice](examples/last-slice/short.mp4) (a stickman Short: "I tried to sneak the last slice of pizza at 3 a.m."), and [Pip Express](examples/pip-express/short.mp4) (a 3D cartoon: "a broke little snail starts a delivery business"; to re-render it, run `npm i` in its folder first), and the same Roblox prompt made by two models: [The chocolate sword, Sonnet](examples/chocolate-sword-sonnet/short.mp4) and [The chocolate sword, Opus](examples/chocolate-sword-opus/short.mp4) (each after one fix round; run `npm i` in the folder to re-render).
 
 ## How to use it (Claude Code)
 
