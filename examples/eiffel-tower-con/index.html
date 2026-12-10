@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>The Man Who Sold the Eiffel Tower</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style></head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script src="lib.js"></script>
+<script src="chars.js"></script>
+<script src="sets.js"></script>
+<script src="shots.js"></script>
+<script>
+  // preview in a normal browser: ?t=12.3 shows one frame, otherwise plays in real time
+  const q = new URLSearchParams(location.search)
+  if (q.has('t')) window.render(+q.get('t'))
+  else if (q.has('play')) { const t0 = performance.now(); const f = () => { window.render(((performance.now() - t0) / 1000) % TL.total); requestAnimationFrame(f) }; f() }
+  else window.render(0)
+</script>
+</body>
+</html>
