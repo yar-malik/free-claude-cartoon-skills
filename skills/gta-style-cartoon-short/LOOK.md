@@ -52,7 +52,24 @@ a vignette and film grain. Keep the defaults. If a frame looks washed out or mil
 - Every shot moves (push in, orbit, crane up, a whip pan on cuts, a shake on hits) and is framed on thirds.
 - Low angles for big moments, a close-up for every punchline.
 
-## 7. The bar: check before rendering everything
+## 7. What separates a film frame from a toy demo (check every shot against this list)
+- **Contrast:** the hero is the brightest, most saturated thing in the frame and the background behind the head is at
+  least two steps darker or a clearly different colour. A pale face on a pale sky reads as washed out: move the camera,
+  darken the sky or put a building behind.
+- **Two-colour light:** warm key from one side, strong coloured rim (cyan, pink or orange) from behind on the other side.
+  You should see a thin bright edge down the hair and the shoulder in every shot.
+- **Real hair, not a cap:** 12-30 chunky overlapping tufts or strands in a slightly varied colour, never one smooth dome.
+- **Modelled faces:** eyelids, brows, nose, lips and teeth are 3D shapes that push out of the head and catch light.
+  Eyes about a fifth of the face width each; the pupils look at what matters. No floating glasses: hide them if they clip.
+- **Clothes with parts:** collar, sleeves with cuffs, a waistband, a belt or pockets, shoes with soles. Trousers never in
+  the skin colour.
+- **Poses, not standing:** lean, crouch, point, grip, throw the arms up. Shoulders and hips tilt against each other. The
+  silhouette alone should tell you what is happening. Arms hanging straight down = not done.
+- **Three-quarter angles:** turn the body 25-45 degrees from the camera. Straight-on only for a joke to the lens.
+- **Action in the air:** flying dust, coins, papers, sparks or sprinkles near the lens in every action shot.
+- **Use the height:** fill the vertical frame. No third of the picture is empty road, empty sky or a plain wall.
+
+## 8. The bar: check before rendering everything
 Render one test frame of your best shot and put it next to the best-looking viral cartoon Short frame you can think of.
 Ask honestly: "Would someone scrolling stop for mine?" If it looks like a demo, a game prototype or clip art, it's not
 done: add texture, light, layers and particles, and look again. Say what you changed.

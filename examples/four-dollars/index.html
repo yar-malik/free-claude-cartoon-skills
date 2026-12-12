@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Benny's First Mission</title>
+<style>
+html,body{margin:0;background:#000;overflow:hidden}#w{position:relative;width:1080px;height:1920px;overflow:hidden}canvas{position:absolute;inset:0;width:1080px;height:1920px}
+svg{position:absolute;overflow:visible;font-family:"Arial Rounded MT Bold","Arial Black",sans-serif}
+#cap{left:0;top:1260px;transform-origin:540px 110px}#stars{left:92px;top:100px}#lab{left:86px;top:192px;transform-origin:10px 36px}#money{left:690px;top:100px;transform-origin:288px 50px}#card{left:0;top:270px;transform-origin:540px 150px}
+#shade{position:absolute;left:0;top:0;width:1080px;height:330px;background:linear-gradient(rgba(16,6,34,.55),rgba(16,6,34,0))}#flash{position:absolute;inset:0;background:#fff;opacity:0}
+</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script></head>
+<body><div id="w"><canvas id="c" width="1080" height="1920"></canvas><div id="shade"></div><div id="flash"></div><svg id="stars" width="470" height="92"></svg><svg id="lab" width="500" height="70"></svg><svg id="money" width="300" height="110"></svg><svg id="card" width="1080" height="360"></svg><svg id="cap" width="1080" height="220"></svg></div>
+<script type="module" src="./main.js"></script></body></html>
