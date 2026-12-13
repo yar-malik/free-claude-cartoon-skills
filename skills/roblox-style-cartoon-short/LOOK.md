@@ -52,7 +52,23 @@ a vignette and film grain. Keep the defaults. If a frame looks washed out or mil
 - Every shot moves (push in, orbit, crane up, a whip pan on cuts, a shake on hits) and is framed on thirds.
 - Low angles for big moments, a close-up for every punchline.
 
-## 7. The bar: check before rendering everything
+## 7. What separates a film frame from a toy demo (check every shot against this list)
+- **Contrast:** the hero is the brightest, most saturated thing in the frame and the background behind the head is at
+  least two steps darker or a clearly different colour. A yellow head on a pale sky reads as washed out: move the camera,
+  darken the sky or put a wall behind.
+- **Two-colour light:** warm key from one side, strong coloured rim (cyan, pink or orange) from behind on the other side.
+  You should see a thin bright edge down the head and the shoulder in every shot.
+- **Blocky but finished:** bevelled edges on every block, hair or a hat built from 3-8 stacked blocks, a shirt with a
+  printed logo or stripe, trousers in another colour, shoes as darker blocks. Never a plain box with a face.
+- **Faces that act:** eyes and brows are separate shapes that move with the line (wide for surprise, slanted for angry),
+  the mouth changes shape on every word, pupils look at what matters.
+- **Poses, not standing:** lean, crouch, point, jump, throw the arms up. The silhouette alone should tell you what is
+  happening. Arms hanging straight down = not done.
+- **Three-quarter angles:** turn the body 25-45 degrees from the camera. Straight-on only for a joke to the lens.
+- **Action in the air:** sparks, coins, confetti, lava bubbles or dust near the lens in every action shot.
+- **Use the height:** fill the vertical frame. No third of the picture is empty floor, empty sky or a plain wall.
+
+## 8. The bar: check before rendering everything
 Render one test frame of your best shot and put it next to the best-looking viral cartoon Short frame you can think of.
 Ask honestly: "Would someone scrolling stop for mine?" If it looks like a demo, a game prototype or clip art, it's not
 done: add texture, light, layers and particles, and look again. Say what you changed.

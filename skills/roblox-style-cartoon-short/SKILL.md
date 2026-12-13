@@ -36,7 +36,7 @@ Example: examples/attempt-100/story.md (a noob tries a lava obby for the 100th t
 
 **Make it look like a film: read LOOK.md in this folder and follow all of it** (cinematic.js finish, film lighting, textured
 materials, rounded edges, a full layered set with particles, a moving film camera). A plain box on a flat floor is never
-done. Check one test frame against the bar in LOOK.md section 7 before rendering everything.
+done. Check one test frame against the bar in LOOK.md sections 7 and 8 before rendering everything.
 
 ## 4. Frames and the video
 ```
