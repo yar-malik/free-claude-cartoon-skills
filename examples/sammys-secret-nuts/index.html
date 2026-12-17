@@ -1,0 +1,1166 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sammy's Secret Nuts</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script>
+// ============================================================ basics
+const cv = document.getElementById('c'), MAIN = cv.getContext('2d')
+let ctx = MAIN // swapped to an offscreen buffer while a depth layer is drawn
+const W = 1080, H = 1920, PI = Math.PI, TAU = PI * 2
+let T = 0, CUR_F = 1, CUR_S = 1, RIM = 'rgba(255,236,180,0.5)'
+const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123; return x - Math.floor(x) }
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v))
+const lerp = (a, b, k) => a + (b - a) * k
+const ease = (k) => { k = clamp(k); return k * k * (3 - 2 * k) }
+const easeOut = (k) => 1 - Math.pow(1 - clamp(k), 3)
+const easeBack = (k) => { k = clamp(k); const c = 1.9; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2) }
+const RGB = {}
+function rgb(h) { return RGB[h] || (RGB[h] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))) }
+function mix(a, b, k) { const A = rgb(a), B = rgb(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * k).toString(16).padStart(2, '0')).join('') }
+const dark = (c, k = 0.5) => mix(c, '#2a1420', k)
+const lite = (c, k = 0.4) => mix(c, '#fff6e2', k)
+const wob = (i) => (hash(i * 13.7 + Math.floor(T * 6) * 3.1) - 0.5) * 2.2
+
+function E(x, y, rx, ry, rot = 0) { const p = new Path2D(); p.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot, 0, TAU); return p }
+function grad(x, y, r, c, k = 1) {
+  const g = ctx.createRadialGradient(x - 0.4 * r * CUR_F, y - 0.45 * r, r * 0.05, x, y, r * 1.15)
+  g.addColorStop(0, lite(c, 0.45 * k)); g.addColorStop(0.5, c); g.addColorStop(1, dark(c, 0.38 * k)); return g
+}
+// fill + rim light on the lit side + hand-drawn wobbly outline
+function paint(p, fill, base, o = {}) {
+  ctx.fillStyle = fill; ctx.fill(p)
+  if (o.tex !== false) texOver(p, o.ta ?? 0.55, 0.8 / Math.max(0.45, CUR_S))
+  if (o.rim !== false) {
+    ctx.save(); ctx.clip(p); ctx.translate(6 * CUR_F, 6); ctx.lineWidth = 11; ctx.strokeStyle = RIM; ctx.stroke(p); ctx.restore()
+  }
+  if (o.line !== false) {
+    ctx.save(); ctx.translate(wob(o.w || 1) / CUR_S, wob((o.w || 1) + 1) / CUR_S)
+    ctx.lineWidth = (o.lw || 6) / Math.sqrt(CUR_S); ctx.strokeStyle = o.oc || dark(base, 0.62)
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(p); ctx.restore()
+  }
+}
+function line(pts, color, lw, closeFn) {
+  ctx.beginPath(); ctx.moveTo(pts[0], pts[1])
+  for (let i = 2; i < pts.length; i += 4) ctx.quadraticCurveTo(pts[i], pts[i + 1], pts[i + 2], pts[i + 3])
+  ctx.strokeStyle = color; ctx.lineWidth = lw / Math.sqrt(CUR_S); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke()
+}
+function softBlob(x, y, rx, ry, color, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(rx, ry))
+  const [r, gg, b] = rgb(color); g.addColorStop(0, `rgba(${r},${gg},${b},${a})`); g.addColorStop(1, `rgba(${r},${gg},${b},0)`)
+  ctx.save(); ctx.translate(x, y); ctx.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry)); ctx.translate(-x, -y)
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, Math.max(rx, ry), 0, TAU); ctx.fill(); ctx.restore()
+}
+
+// paper grain (seeded, deterministic)
+const GRAIN = []
+for (let k = 0; k < 3; k++) {
+  const c = document.createElement('canvas'); c.width = 540; c.height = 960
+  const g = c.getContext('2d'), im = g.createImageData(540, 960), d = im.data
+  let s = k * 7919 + 17
+  for (let i = 0; i < d.length; i += 4) { s = (s * 1103515245 + 12345) & 0x7fffffff; const v = 128 + ((s >> 16) & 63) - 32; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255 }
+  g.putImageData(im, 0, 0); GRAIN.push(c)
+}
+const OFF = document.createElement('canvas'); OFF.width = W; OFF.height = H; const octx = OFF.getContext('2d')
+
+// painted brush texture: neutral grey with light/dark dabs that follow a flow field, used with 'overlay'
+const TEXC = (() => {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S
+  const g = c.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, S, S)
+  let s = 991; const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const wrap = (fn) => { for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) { g.save(); g.translate(dx, dy); fn(); g.restore() } }
+  for (let k = 0; k < 46; k++) { // big soft mottling
+    const x = rnd() * S, y = rnd() * S, r = 40 + rnd() * 110, v = rnd() < 0.5 ? 70 : 190, a = 0.12 + rnd() * 0.14
+    wrap(() => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${v},${v},${v},${a})`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2) })
+  }
+  g.lineCap = 'round'
+  for (let k = 0; k < 2600; k++) { // brush dabs
+    const x = rnd() * S, y = rnd() * S, a = Math.sin(x * 0.012) * 1.1 + Math.cos(y * 0.015) * 0.9 + (rnd() - 0.5) * 0.6
+    const L = 8 + rnd() * 26, v = Math.round(128 + (rnd() - 0.5) * 140), w = 1.5 + rnd() * 5
+    wrap(() => { g.strokeStyle = `rgba(${v},${v},${v},${0.18 + rnd() * 0.3})`; g.lineWidth = w; g.beginPath(); g.moveTo(x, y)
+      g.quadraticCurveTo(x + Math.cos(a) * L * 0.5 + Math.sin(a) * 3, y + Math.sin(a) * L * 0.5 - Math.cos(a) * 3, x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke() })
+  }
+  return c
+})()
+const PATS = new Map()
+function texOver(p, alpha = 0.5, k = 1) {
+  let pat = PATS.get(ctx); if (!pat) { pat = ctx.createPattern(TEXC, 'repeat'); PATS.set(ctx, pat) }
+  pat.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0]))
+  ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha *= alpha; ctx.fillStyle = pat
+  if (p) ctx.fill(p); else ctx.fillRect(-1500, -1500, W + 3000, H + 3000)
+  ctx.restore()
+}
+
+// depth buffers: each depth layer is drawn into its own canvas (with a margin so blur has no dark edge) and blurred once
+const MG = 80
+function mkBuf(w = W + MG * 2, h = H + MG * 2) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
+const BUF = { far: mkBuf(), mid: mkBuf(), fg: mkBuf(), rays: mkBuf(270 + 20, 480 + 40) }
+function inBuf(buf, fn) {
+  const m = MAIN.getTransform(), b = buf.getContext('2d')
+  b.setTransform(1, 0, 0, 1, 0, 0); b.clearRect(0, 0, buf.width, buf.height); b.filter = 'none'; b.globalAlpha = 1; b.globalCompositeOperation = 'source-over'
+  b.setTransform(new DOMMatrix([1, 0, 0, 1, MG, MG]).multiply(m))
+  ctx = b; try { fn() } finally { ctx = MAIN }
+}
+function blit(buf, blur, alpha = 1) {
+  MAIN.save(); MAIN.setTransform(1, 0, 0, 1, 0, 0); MAIN.globalAlpha = alpha
+  MAIN.filter = blur > 0.3 ? `blur(${blur.toFixed(1)}px)` : 'none'; MAIN.drawImage(buf, -MG, -MG); MAIN.restore()
+}
+
+// soft contact shadow + a longer, lighter cast shadow away from the light (drawn in the character's local space)
+function softShadow(x, y, rx, ry) {
+  ctx.save(); ctx.globalCompositeOperation = 'multiply'
+  softBlob(x + rx * 0.28 * CUR_F, y + ry * 0.2, rx * 1.35, ry * 1.7, '#4a3a66', 0.32)
+  softBlob(x, y, rx * 0.95, ry * 1.05, '#3a2848', 0.42)
+  softBlob(x, y - ry * 0.1, rx * 0.55, ry * 0.55, '#2a1a30', 0.38)
+  ctx.restore()
+}
+
+// faces drawn this frame, in screen pixels, so captions can keep off them
+let FACES = []
+function faceBox(x0, y0, x1, y1) {
+  if (ctx !== MAIN) return
+  const m = ctx.getTransform(), xs = [], ys = []
+  for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { xs.push(m.a * x + m.c * y + m.e); ys.push(m.b * x + m.d * y + m.f) }
+  FACES.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)])
+}
+
+// ============================================================ timeline helpers
+const LINES = TL.lines
+function mouthOf(who, t) {
+  for (const L of LINES) if (L.who === who && t >= L.start && t < L.end) {
+    const i = Math.floor((t - L.start) * 30), e = L.env
+    return Math.min(1, ((e[i] || 0) + (e[Math.max(0, i - 1)] || 0)) / 2)
+  }
+  return 0
+}
+const LN = (txt) => LINES.find((l) => l.text.startsWith(txt))
+const wordT = (txt, w, n = 0) => LN(txt).words.filter((x) => x.w.toLowerCase().replace(/[^a-z']/g, '').startsWith(w))[n].s
+const blinking = (seed, t) => ((t + seed * 1.37) % (2.6 + seed * 0.7)) < 0.11
+const SHOT = (n) => TL.shots.find((s) => s.n === n)
+
+// ============================================================ palettes
+const PAL = {
+  autumn: { skyT: '#86c0df', skyB: '#ffe0a3', sun: '#fff0b0', far2: '#bcd2c2', far1: '#93b8a0', gT: '#b7c75a', gB: '#5a8a3a', sh: '#2d5e5a',
+    can: ['#86b13f', '#e3a43a', '#d8742e', '#a7c34a', '#c9562b', '#f0c048'], trunk: '#7a4a2c', grade: '#ffb050', gradeA: 0.16,
+    rim: 'rgba(255,236,170,0.55)', leaf: ['#e8a23a', '#d9672b', '#c9452a', '#f0c04a'], cloud: '#fff8ea' },
+  grey: { skyT: '#7d8c9f', skyB: '#c3cad2', sun: null, far2: '#a9b2b8', far1: '#8c999e', gT: '#949a6c', gB: '#55624a', sh: '#34475a',
+    can: ['#8c8656', '#9b7748', '#766a4c', '#86704c'], trunk: '#5e4a3c', grade: '#5d7c9e', gradeA: 0.24,
+    rim: 'rgba(215,228,245,0.3)', leaf: ['#9b7a4a', '#8a6a44', '#a58650'], cloud: '#dfe4ea' },
+  snow: { skyT: '#90aad2', skyB: '#e8eff7', sun: null, far2: '#d5e0ee', far1: '#b9c9df', gT: '#f8fbfe', gB: '#cddbee', sh: '#7489bf',
+    can: [], trunk: '#5c4a4a', grade: '#7d9bd0', gradeA: 0.16, rim: 'rgba(235,245,255,0.5)', leaf: [], cloud: '#f4f7fb' },
+  spring: { skyT: '#ffb48a', skyB: '#fff0c4', sun: '#fff3bf', far2: '#f2d0b4', far1: '#d4c49a', gT: '#c4dd6c', gB: '#67a447', sh: '#4a6e6a',
+    can: ['#9bd35d', '#f5b1c6', '#b5df6c', '#f7c9d6', '#7fc24f'], trunk: '#7a4a2c', grade: '#ffbf6a', gradeA: 0.2,
+    rim: 'rgba(255,232,170,0.65)', leaf: ['#f7b6c8', '#fbd3de', '#fff0f4'], cloud: '#fff6ee' },
+}
+
+// ============================================================ characters
+const FUR = '#d8672a', TAILC = '#e2742f', CREAM = '#f7e4c4', SOUT = '#6a2810'
+
+function eye(x, y, rx, ry, face, i, look, lidc, blink) {
+  const lw = 5
+  if (blink || face === 'joy' || face === 'snooty' || face === 'happyc') {
+    ctx.beginPath()
+    if (face === 'joy' || face === 'happyc') { ctx.moveTo(x - rx, y + 6); ctx.quadraticCurveTo(x, y - ry * 0.95, x + rx, y + 6) }
+    else { ctx.moveTo(x - rx, y + 2); ctx.quadraticCurveTo(x, y + ry * 0.55, x + rx, y + 2) }
+    ctx.strokeStyle = '#2a120a'; ctx.lineWidth = 7 / Math.sqrt(CUR_S); ctx.lineCap = 'round'; ctx.stroke()
+    if (face === 'snooty') { // lashes
+      for (const k of [-0.6, 0, 0.6]) { ctx.beginPath(); ctx.moveTo(x + k * rx, y + ry * 0.25); ctx.lineTo(x + k * rx * 1.3, y + ry * 0.6); ctx.stroke() }
+    }
+    return
+  }
+  let sx = 1, sy = 1, pr = 0.68
+  if (face === 'shock') { sx = 1.3; sy = 1.42; pr = 0.36 }
+  const wp = E(x, y, rx * sx, ry * sy)
+  paint(wp, '#fffdf6', '#fffdf6', { oc: '#3a1c14', lw: lw, rim: false, tex: false })
+  ctx.save(); ctx.clip(wp)
+  const sadish = face === 'sad' || face === 'cry' || face === 'tired'
+  const ix = x + look[0], iy = y + look[1] + (sadish ? 6 : 0), ir = ry * sy * pr
+  const g = ctx.createRadialGradient(ix - ir * 0.3, iy - ir * 0.3, 1, ix, iy, ir)
+  g.addColorStop(0, '#7a4a2c'); g.addColorStop(0.55, '#3c2014'); g.addColorStop(1, '#160806')
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(ix, iy, ir * 0.9, ir, 0, 0, TAU); ctx.fill()
+  ctx.fillStyle = '#0c0503'; ctx.beginPath(); ctx.ellipse(ix, iy, ir * 0.48, ir * 0.52, 0, 0, TAU); ctx.fill()
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(ix - ir * 0.32, iy - ir * 0.38, ir * 0.34, ir * 0.38, -0.3, 0, TAU); ctx.fill()
+  ctx.beginPath(); ctx.arc(ix + ir * 0.36, iy + ir * 0.36, ir * 0.15, 0, TAU); ctx.fill()
+  // lids
+  const inner = i === 0 ? 1 : -1
+  if (face === 'greedy' || face === 'smug') {
+    ctx.fillStyle = lidc; ctx.beginPath()
+    ctx.moveTo(x - rx * 1.4, y - ry * 1.4); ctx.lineTo(x + rx * 1.4, y - ry * 1.4)
+    ctx.lineTo(x + rx * 1.4, y - ry * (0.1 + 0.25 * inner)); ctx.lineTo(x - rx * 1.4, y - ry * (0.1 - 0.25 * inner)); ctx.closePath(); ctx.fill()
+    ctx.strokeStyle = '#2a120a'; ctx.lineWidth = 6 / Math.sqrt(CUR_S); ctx.beginPath()
+    ctx.moveTo(x - rx * 1.1, y - ry * (0.1 - 0.25 * inner * 1.1 / 1.4)); ctx.lineTo(x + rx * 1.1, y - ry * (0.1 + 0.25 * inner * 1.1 / 1.4)); ctx.stroke()
+  }
+  if (sadish) {
+    ctx.fillStyle = lidc; ctx.beginPath()
+    const drop = face === 'tired' ? 0.15 : 0.55
+    ctx.moveTo(x - rx * 1.4, y - ry * 1.4); ctx.lineTo(x + rx * 1.4, y - ry * 1.4)
+    ctx.lineTo(x + rx * 1.4, y - ry * (drop + 0.3 * inner)); ctx.lineTo(x - rx * 1.4, y - ry * (drop - 0.3 * inner)); ctx.closePath(); ctx.fill()
+  }
+  if (face === 'cry' || face === 'sad') { // wet shine
+    ctx.fillStyle = 'rgba(190,225,255,0.75)'; ctx.beginPath(); ctx.ellipse(x, y + ry * 0.72, rx * 0.85, ry * 0.22, 0, 0, TAU); ctx.fill()
+  }
+  ctx.restore()
+  if (face === 'cry' && i === 1) { // tear
+    const ty = y + ry + 10 + ((T * 40) % 30)
+    paint(new Path2D(`M ${x} ${ty - 14} Q ${x + 9} ${ty} ${x} ${ty + 8} Q ${x - 9} ${ty} ${x} ${ty - 14} Z`), '#bfe3ff', '#7fb8e8', { lw: 2, rim: false })
+  }
+}
+function brows(eyes, face, color) {
+  eyes.forEach(([x, y, rx, ry], i) => {
+    const inner = i === 0 ? 1 : -1
+    let di = 0, dout = 0, up = 0
+    if (face === 'greedy' || face === 'smug') { di = 10; dout = -6 }
+    else if (face === 'sad' || face === 'cry' || face === 'worried' || face === 'hope') { di = -12; dout = 6 }
+    else if (face === 'shock') { up = -22 }
+    else if (face === 'joy' || face === 'happyc' || face === 'happy' || face === 'kind') { up = -8 }
+    else if (face === 'snooty') { up = -14; di = -4 }
+    else if (face === 'tired') { di = -6; dout = 8 }
+    const by = y - ry * (face === 'shock' ? 1.42 : 1) - 16 + up
+    const xi = x + inner * rx * 0.9, xo = x - inner * rx * 0.9
+    ctx.beginPath(); ctx.moveTo(xo, by + dout); ctx.quadraticCurveTo(x, by - 7 + (di + dout) / 2, xi, by + di)
+    ctx.strokeStyle = color; ctx.lineWidth = 10 / Math.sqrt(CUR_S); ctx.lineCap = 'round'; ctx.stroke()
+  })
+}
+function acorn(x, y, r, rot = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot)
+  const sv = CUR_S; CUR_S = Math.max(0.6, sv * r / 30)
+  const nut = new Path2D(`M ${-r * 0.78} ${-r * 0.1} Q ${-r * 0.85} ${r * 0.9} 0 ${r * 1.25} Q ${r * 0.85} ${r * 0.9} ${r * 0.78} ${-r * 0.1} Z`)
+  paint(nut, grad(0, r * 0.35, r, '#c98b48'), '#c98b48', { lw: 4 })
+  const cap = new Path2D(); cap.ellipse(0, -r * 0.18, r * 0.95, r * 0.55, 0, PI, TAU); cap.quadraticCurveTo(0, r * 0.12, -r * 0.95, -r * 0.18)
+  paint(cap, grad(0, -r * 0.4, r, '#7a4a28'), '#7a4a28', { lw: 4 })
+  ctx.fillStyle = 'rgba(60,30,15,0.45)'
+  for (let k = 0; k < 6; k++) { ctx.beginPath(); ctx.arc(-r * 0.6 + k * r * 0.24, -r * 0.3 - (k % 2) * r * 0.15, r * 0.07, 0, TAU); ctx.fill() }
+  ctx.strokeStyle = '#4a2a14'; ctx.lineWidth = Math.max(2, r * 0.14); ctx.lineCap = 'round'
+  ctx.beginPath(); ctx.moveTo(0, -r * 0.7); ctx.quadraticCurveTo(r * 0.1, -r * 0.95, r * 0.25, -r * 1.0); ctx.stroke()
+  ctx.fillStyle = 'rgba(255,250,230,0.7)'; ctx.beginPath(); ctx.ellipse(-r * 0.35, r * 0.35, r * 0.12, r * 0.25, 0.3, 0, TAU); ctx.fill()
+  CUR_S = sv; ctx.restore()
+}
+function berry(x, y, r) {
+  paint(E(x, y, r, r), grad(x, y, r, '#d8324a'), '#d8324a', { lw: 3, rim: false })
+  ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.35, r * 0.25, 0, TAU); ctx.fill()
+}
+function leafBowl(x, y, w, full) {
+  const p = new Path2D(`M ${x - w} ${y - 20} Q ${x} ${y + w * 0.7} ${x + w} ${y - 20} Q ${x} ${y + 4} ${x - w} ${y - 20} Z`)
+  if (full === 'berries') for (let k = 0; k < 6; k++) berry(x - w * 0.5 + (k % 3) * w * 0.5, y - 22 - Math.floor(k / 3) * 22 + (k % 2) * 4, 15)
+  if (full === 'acorns') for (let k = 0; k < 3; k++) acorn(x - w * 0.45 + k * w * 0.45, y - 30, 20, (k - 1) * 0.3)
+  paint(p, grad(x, y, w, '#7da447'), '#7da447', { lw: 4 })
+  line([x - w * 0.9, y - 14, x, y + 10, x + w * 0.9, y - 14], '#4f7a2c', 3)
+}
+
+function drawTail(o) {
+  // silhouette = union of circles along a curl + a ring of pointed fur tufts on EVERY open edge, filled as ONE path
+  const amp = o.tail ?? 1, droop = o.droop || 0, n = 15, pts = []
+  const P0 = [-50, -55], P1 = [-265, -70], P2 = [-255 + droop * 60, -400 + droop * 260], P3 = [-95 - droop * 60, -430 + droop * 330]
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1), v = 1 - u
+    let x = v * v * v * P0[0] + 3 * v * v * u * P1[0] + 3 * v * u * u * P2[0] + u * u * u * P3[0]
+    let y = v * v * v * P0[1] + 3 * v * v * u * P1[1] + 3 * v * u * u * P2[1] + u * u * u * P3[1]
+    x += amp * Math.sin(T * 3.2 - u * 2.4) * 22 * u + (o.flick || 0) * u * u * 140
+    y += (o.flick || 0) * u * u * 30
+    const r = (40 + 52 * Math.sin(Math.min(1, u * 1.1) * PI * 0.88)) * (1 + 0.07 * Math.sin(u * 19 + 1.3))
+    pts.push({ x, y, r, u })
+  }
+  pts.forEach((p, i) => { // direction the fur flows: toward the tip
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], L = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    p.tx = (b.x - a.x) / L; p.ty = (b.y - a.y) / L
+  })
+  const U = new Path2D(); for (const p of pts) { U.moveTo(p.x + p.r, p.y); U.arc(p.x, p.y, p.r, 0, TAU) }
+  const tuftPath = new Path2D(), sway = (o.flick || 0) * 0.6
+  pts.forEach((p, i) => {
+    const step = 19 / p.r
+    for (let a0 = 0; a0 < TAU - step * 0.5; a0 += step) {
+      const a = a0 + (hash(i * 7.3 + a0 * 3.1) - 0.5) * step * 0.6
+      const nx = Math.cos(a), ny = Math.sin(a), ex = p.x + nx * p.r, ey = p.y + ny * p.r
+      if (pts.some((q, j) => j !== i && Math.hypot(ex - q.x, ey - q.y) < q.r - 3)) continue
+      const h = hash(i * 13.1 + a0 * 5.7), along = nx * p.tx + ny * p.ty
+      const len = (13 + 17 * h) * (0.85 + 0.45 * p.u) * (along > 0.4 ? 1.35 : 1)
+      const wv = Math.sin(T * 4.2 + i * 0.8 + a0 * 2) * 0.16 + sway
+      let dx = nx + p.tx * 0.9 - ny * wv, dy = ny + p.ty * 0.9 + nx * wv; const dl = Math.hypot(dx, dy); dx /= dl; dy /= dl
+      const qx = -dy, qy = dx, w = 15 + 8 * hash(i * 3.9 + a0), curl = 0.25 + 0.2 * h
+      const b1x = ex - qx * w - dx * 12, b1y = ey - qy * w - dy * 12, b2x = ex + qx * w - dx * 12, b2y = ey + qy * w - dy * 12
+      const tx = ex + dx * len + qx * curl * len * 0.35, ty = ey + dy * len + qy * curl * len * 0.35
+      tuftPath.moveTo(b1x, b1y)
+      tuftPath.bezierCurveTo(b1x + dx * len * 0.6 - qx * w * 0.2, b1y + dy * len * 0.6 - qy * w * 0.2, tx - qx * w * 0.55 - dx * len * 0.1, ty - qy * w * 0.55 - dy * len * 0.1, tx, ty)
+      tuftPath.bezierCurveTo(tx + qx * w * 0.45 - dx * len * 0.35, ty + qy * w * 0.45 - dy * len * 0.35, b2x + dx * len * 0.55 + qx * w * 0.25, b2y + dy * len * 0.55 + qy * w * 0.25, b2x, b2y)
+      tuftPath.closePath()
+    }
+  })
+  const ALL = new Path2D(U); ALL.addPath(tuftPath)
+  // outline: the whole silhouette in the outline colour, a bit fatter, then the fill on top
+  ctx.save(); ctx.translate(wob(3) / CUR_S, wob(4) / CUR_S)
+  ctx.fillStyle = ctx.strokeStyle = dark(TAILC, 0.6); ctx.lineWidth = 8 / Math.sqrt(CUR_S); ctx.lineJoin = 'round'
+  ctx.fill(ALL); ctx.stroke(ALL); ctx.restore()
+  const mx = pts[7].x, my = pts[7].y
+  const g = ctx.createRadialGradient(mx - 110 * CUR_F, my - 140, 20, mx, my, 380)
+  g.addColorStop(0, lite(TAILC, 0.4)); g.addColorStop(0.55, TAILC); g.addColorStop(1, dark(TAILC, 0.42))
+  ctx.fillStyle = g; ctx.fill(ALL)
+  ctx.save(); ctx.clip(ALL)
+  const tp = pts[n - 1], tq = pts[n - 3]
+  softBlob(tp.x + tp.tx * 30, tp.y + tp.ty * 30 - 10, 150, 140, '#f8e2b8', 0.95); softBlob(tq.x, tq.y, 100, 100, '#f3d3a0', 0.5)
+  softBlob(mx - 70 * CUR_F, my - 60, 160, 120, '#ffe7b0', 0.3)
+  // soft fur locks inside: curved comma strokes that follow the flow, staggered (never in rows), dark in the shade, light in the light
+  ctx.lineCap = 'round'
+  for (const pass of [0, 1]) for (let i = 1; i < n; i++) {
+    const p = pts[i], px = -p.ty, py = p.tx
+    for (let j = 0; j < 7; j++) {
+      const h1 = hash(i * 17.3 + j * 4.1 + pass * 9), h2 = hash(i * 5.7 + j * 9.3 + pass * 3)
+      const off = (j / 6 - 0.5) * 1.6 + (h1 - 0.5) * 0.3, cx = p.x + px * off * p.r + p.tx * (h2 - 0.5) * 34, cy = p.y + py * off * p.r + p.ty * (h2 - 0.5) * 34
+      const lit = px * off * -CUR_F - py * off > 0.05, len = 28 + 24 * h2, bend = (h1 - 0.5) * 0.8 + off * 0.4
+      const dx = p.tx + px * off * 0.3, dy = p.ty + py * off * 0.3
+      ctx.beginPath(); ctx.moveTo(cx, cy)
+      ctx.quadraticCurveTo(cx + dx * len * 0.6 + px * bend * 14, cy + dy * len * 0.6 + py * bend * 14, cx + dx * len + px * bend * 6, cy + dy * len + py * bend * 6)
+      if (pass === 0) { ctx.strokeStyle = lit ? 'rgba(255,226,180,0.16)' : 'rgba(130,45,12,0.14)'; ctx.lineWidth = 16 / Math.sqrt(CUR_S) }
+      else { ctx.strokeStyle = lit ? 'rgba(255,240,210,0.42)' : 'rgba(120,40,12,0.3)'; ctx.lineWidth = 3 / Math.sqrt(CUR_S) }
+      ctx.stroke()
+    }
+  }
+  // soft shading where the tail meets the body and on the shadow edge
+  softBlob(pts[1].x + 30, pts[1].y + 20, 120, 100, dark(TAILC, 0.5), 0.35)
+  ctx.restore()
+  texOver(ALL, 0.6, 0.8 / Math.max(0.45, CUR_S))
+}
+function ear(x, y, rot) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot)
+  const p = new Path2D('M -28 26 Q -32 -26 0 -52 Q 32 -26 28 26 Z')
+  paint(p, grad(0, -10, 40, FUR), FUR)
+  ctx.fillStyle = '#e98d86'; ctx.fill(new Path2D('M -14 18 Q -16 -14 0 -32 Q 16 -14 14 18 Z'))
+  line([0, -46, -6, -72, -18, -84], dark(FUR, 0.4), 7); line([2, -48, 6, -76, 14, -90], dark(FUR, 0.4), 7)
+  ctx.restore()
+}
+function paw(x, y, r = 16) { paint(E(x, y, r, r * 0.85), grad(x, y, r, dark(FUR, 0.12)), FUR, { lw: 4, rim: false }) }
+function arm(x1, y1, x2, y2, w = 18) {
+  const p = new Path2D(); const a = Math.atan2(y2 - y1, x2 - x1), nx = -Math.sin(a) * w, ny = Math.cos(a) * w
+  p.moveTo(x1 + nx, y1 + ny); p.lineTo(x2 + nx * 0.8, y2 + ny * 0.8); p.arc(x2, y2, w * 0.8, a + PI / 2, a - PI / 2, true); p.lineTo(x1 - nx, y1 - ny); p.closePath()
+  paint(p, grad((x1 + x2) / 2, (y1 + y2) / 2, 40, FUR), FUR, { lw: 5 })
+}
+
+function drawSammy(o) {
+  const s = o.s || 1, f = o.f || 1, face = o.face || 'neutral', m = o.mouth || 0, sq = o.sq || 0
+  ctx.save(); ctx.translate(o.x, o.y); if (o.rot) ctx.rotate(o.rot); ctx.scale(s * f * (1 + sq), s * (1 - sq))
+  const pf = CUR_F, ps = CUR_S; CUR_F = f; CUR_S = s
+  softShadow(-30, 4, 150, 24)
+  drawTail(o)
+  if (o.tailOnly) { CUR_F = pf; CUR_S = ps; ctx.restore(); return }
+  if (!o.sit) { paint(E(-32, -12, 36, 17), grad(-32, -12, 36, dark(FUR, 0.1)), FUR); paint(E(50, -12, 38, 18), grad(50, -12, 38, dark(FUR, 0.1)), FUR) }
+  ctx.save(); ctx.translate(0, -40); ctx.rotate(o.lean || 0); ctx.translate(0, 40)
+  const arms = o.arms || 'rest'
+  if (arms === 'up') { arm(-40, -160, -95, -250); paw(-95, -255) }
+  paint(E(0, -112, 78, 96), grad(0, -112, 96, FUR), FUR, { w: 5 })
+  // fur strokes on body edge
+  ctx.strokeStyle = dark(FUR, 0.3); ctx.lineWidth = 3.5 / Math.sqrt(s)
+  for (let k = 0; k < 4; k++) { const a = PI * (0.8 + k * 0.16); ctx.beginPath(); ctx.moveTo(Math.cos(a) * 66, -112 + Math.sin(a) * 84); ctx.lineTo(Math.cos(a + 0.05) * 78, -112 + Math.sin(a + 0.05) * 96); ctx.stroke() }
+  paint(E(24, -102, 46, 64), grad(24, -102, 64, CREAM), CREAM, { lw: 3, rim: false })
+  if (o.rumble) { for (let k = 0; k < 3; k++) line([80 + k * 6, -90 + k * 22, 100 + k * 6, -100 + k * 22 + Math.sin(T * 50) * 4, 120 + k * 6, -90 + k * 22], '#6a2810', 4) }
+  // arms
+  const lift = o.armLift || 0
+  if (arms === 'rest') { arm(-30, -165, -48, -90); arm(55, -165, 78, -95 - lift); paw(80, -95 - lift) }
+  else if (arms === 'cross') { arm(-20, -160, 70, -120, 19); arm(70, -165, -10, -125, 19); paw(-12, -126); paw(72, -121) }
+  else if (arms === 'up') { arm(55, -165, 125, -255); paw(125, -262) }
+  else if (arms === 'dig') { const d = Math.sin(o.dig || 0) * 18; arm(-10, -160, 60, -40 + d); arm(55, -160, 120, -50 - d); paw(60, -38 + d); paw(122, -48 - d) }
+  else if (arms === 'rub') { const j = Math.sin(T * 30) * 6; arm(-15, -160, 70 + j, -150); arm(60, -160, 82 - j, -148); paw(72 + j, -150); paw(86 - j, -148) }
+  else if (arms === 'cheeks') { arm(-30, -165, -40, -235); arm(55, -165, 100, -215); paw(-40, -240, 20); paw(104, -220, 20) }
+  else if (arms === 'give') { arm(40, -165, 150, -150); paw(152, -150); acorn(172, -168, 26, 0.3) }
+  else if (arms === 'eat') { arm(55, -165, 100, -175); arm(-10, -160, 90, -165); berry(118, -186, 24); paw(102, -170); paw(92, -160) }
+  else if (arms === 'hold') { arm(55, -165, 110, -150); paw(112, -150); if (o.hold === 'acorn') acorn(132, -168, 26, 0.3) }
+  else if (arms === 'pile') {
+    arm(-35, -160, -52, -95, 19); arm(60, -165, 150, -100, 19)
+    const nuts = [[-20, -70], [25, -62], [70, -66], [115, -74], [0, -108], [45, -104], [92, -110], [22, -146], [70, -146]]
+    nuts.forEach(([nx, ny], k) => acorn(nx, ny + Math.sin(T * 5 + k) * 1.5, 30, (hash(k) - 0.5) * 0.9))
+    paw(-50, -92, 20); paw(150, -98, 20)
+  }
+  // head
+  ctx.save(); ctx.translate(20, -200); ctx.rotate(o.tilt || 0); ctx.translate(-20, 200)
+  ear(-40, -332, -0.38); ear(50, -340, 0.22)
+  paint(E(20, -252, 104, 97), grad(20, -252, 104, FUR), FUR, { w: 7 })
+  line([-20, -345, -5, -365, 15, -350], dark(FUR, 0.4), 6); line([10, -348, 25, -372, 40, -350], dark(FUR, 0.4), 6)
+  if (o.snowCap) paint(new Path2D('M -64 -318 Q -70 -352 -32 -362 Q -10 -396 26 -384 Q 62 -400 84 -362 Q 112 -350 104 -318 Q 20 -338 -64 -318 Z'), grad(20, -350, 60, '#ffffff'), '#c8d6ea', { lw: 4, rim: false })
+  paint(E(54, -210, 56, 41), grad(54, -210, 56, CREAM), CREAM, { lw: 3, rim: false })
+  const blush = face === 'joy' || face === 'happy' || face === 'cry' || face === 'happyc' || o.blush
+  if (blush) { softBlob(-18, -215, 30, 18, '#ff7d8a', 0.55); softBlob(98, -212, 24, 16, '#ff7d8a', 0.55) }
+  const eyes = [[-6, -268, 24, 31], [58, -270, 27, 33]]
+  const look = o.look || [5, 0], bl = o.blink
+  eyes.forEach(([x, y, rx, ry], i) => eye(x, y, rx, ry, face, i, look, FUR, bl))
+  brows(eyes, face, '#5a220e')
+  paint(E(96, -232, 14, 11), grad(96, -232, 14, '#4a2a24'), '#4a2a24', { lw: 3, rim: false })
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(91, -236, 4, 0, TAU); ctx.fill()
+  mouthS(face, m, o.chew)
+  faceBox(-40, -305, 112, -148)
+  ctx.restore()
+  ctx.restore()
+  CUR_F = pf; CUR_S = ps
+  ctx.restore()
+}
+function teeth(x, y) {
+  for (const dx of [-8, 1]) { const p = new Path2D(); p.roundRect(x + dx, y, 8, 11, 2); paint(p, '#fffef8', '#fffef8', { lw: 2.5, oc: '#5a2a1a', rim: false, tex: false }) }
+}
+function mouthS(face, m, chew) {
+  const x = 70, y = -194
+  if (chew) m = Math.max(m, 0.15 + 0.15 * Math.sin(T * 14))
+  if (m > 0.1 || face === 'shock') {
+    const k = face === 'shock' ? Math.max(m, 0.55) : m
+    const ry = 6 + 24 * k, rx = face === 'shock' ? 12 + 6 * k : 16 + 9 * k
+    const p = E(x, y + ry * 0.6, rx, ry)
+    paint(p, '#5b1a24', '#5b1a24', { lw: 4, oc: '#3a0e12', rim: false })
+    ctx.save(); ctx.clip(p); ctx.fillStyle = '#e86a7a'; ctx.beginPath(); ctx.ellipse(x, y + ry * 1.4, rx * 0.8, ry * 0.6, 0, 0, TAU); ctx.fill(); ctx.restore()
+    if (face !== 'shock') teeth(x - 1, y - 2)
+    return
+  }
+  const c = '#3a120a'
+  if (face === 'sad' || face === 'cry' || face === 'worried' || face === 'tired') line([x - 16, y + 10, x, y - 4, x + 16, y + 10], c, 6)
+  else if (face === 'greedy' || face === 'smug' || face === 'snooty') { line([x - 20, y - 2, x - 2, y + 8, x + 22, y - 12], c, 6); teeth(x - 3, y + 3) }
+  else if (face === 'joy' || face === 'happy' || face === 'happyc') {
+    const p = new Path2D(`M ${x - 22} ${y - 4} Q ${x} ${y + 30} ${x + 24} ${y - 6} Q ${x} ${y + 4} ${x - 22} ${y - 4} Z`)
+    paint(p, '#7a2230', '#7a2230', { lw: 4, oc: '#3a0e12', rim: false }); teeth(x - 1, y - 1)
+  } else { line([x - 14, y, x, y + 10, x + 16, y - 2], c, 6); teeth(x - 1, y + 4) }
+}
+
+const SP = '#7d4f2c', HFACE = '#f2c49c'
+function drawBramble(o) {
+  const s = o.s || 1, f = o.f || 1, face = o.face || 'neutral', m = o.mouth || 0, sq = o.sq || 0
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * f * (1 + sq), s * (1 - sq))
+  const pf = CUR_F, ps = CUR_S; CUR_F = f; CUR_S = s
+  softShadow(20, 4, 140, 22)
+  // feet
+  paint(E(-30, -10, 28, 14), grad(-30, -10, 28, '#6a4030'), '#6a4030', { lw: 4 }); paint(E(70, -10, 28, 14), grad(70, -10, 28, '#6a4030'), '#6a4030', { lw: 4 })
+  // spines
+  const cx = -18, cy = -125, rx = 122, ry = 112, N = 38
+  const sp = new Path2D()
+  for (let k = 0; k <= N; k++) {
+    const a = PI * 0.45 + (k / N) * PI * 1.55
+    const out = k % 2 ? 1.0 : 1.27 + 0.05 * Math.sin(k * 3.1)
+    const x = cx + Math.cos(a) * rx * out, y = cy + Math.sin(a) * ry * out
+    k ? sp.lineTo(x, y) : sp.moveTo(x, y)
+  }
+  sp.lineTo(cx + 40, cy + ry); sp.closePath()
+  paint(sp, grad(cx, cy, 150, SP), SP, { w: 9 })
+  ctx.lineCap = 'round'
+  for (let k = 0; k < 46; k++) {
+    const a = PI * 0.6 + hash(k * 3.3) * PI * 1.3, rr = 0.35 + hash(k * 5.1) * 0.55
+    const x = cx + Math.cos(a) * rx * rr, y = cy + Math.sin(a) * ry * rr
+    ctx.strokeStyle = k % 3 ? dark(SP, 0.35) : lite(SP, 0.4); ctx.lineWidth = 4 / Math.sqrt(s)
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * 34, y + Math.sin(a) * 30); ctx.stroke()
+  }
+  // daisy in the spines
+  ctx.save(); ctx.translate(-55, -238); ctx.rotate(Math.sin(T * 2.2) * 0.12)
+  for (let k = 0; k < 9; k++) { ctx.save(); ctx.rotate(k / 9 * TAU); paint(E(0, -24, 10, 20), grad(0, -24, 20, '#ffffff'), '#e6e0d0', { lw: 3, rim: false }); ctx.restore() }
+  paint(E(0, 0, 13, 13), grad(0, 0, 13, '#ffcc33'), '#e0a020', { lw: 3, rim: false }); ctx.restore()
+  // body front & paws
+  paint(E(62, -62, 60, 56), grad(62, -62, 60, HFACE), HFACE)
+  // ears, face, snout
+  paint(E(18, -186, 20, 18), grad(18, -186, 20, HFACE), HFACE, { lw: 4 }); paint(E(78, -192, 18, 17), grad(78, -192, 18, HFACE), HFACE, { lw: 4 })
+  ctx.fillStyle = '#e8908a'; ctx.fill(E(18, -186, 10, 9)); ctx.fill(E(78, -192, 9, 8))
+  const head = new Path2D('M -2 -130 Q 0 -198 70 -196 Q 122 -194 136 -150 Q 168 -132 172 -116 Q 170 -96 140 -94 Q 110 -66 60 -70 Q 4 -76 -2 -130 Z')
+  paint(head, grad(70, -140, 90, HFACE), HFACE, { w: 11 })
+  paint(E(172, -118, 15, 13), grad(172, -118, 15, '#2a1a1a'), '#2a1a1a', { lw: 3, rim: false })
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(167, -123, 4, 0, TAU); ctx.fill()
+  softBlob(35, -112, 22, 14, '#ff7d8a', 0.6); softBlob(126, -108, 18, 12, '#ff7d8a', 0.55)
+  const eyes = [[48, -142, 19, 24], [100, -144, 20, 25]]
+  eyes.forEach(([x, y, rx, ry], i) => eye(x, y, rx, ry, face, i, o.look || [4, 0], HFACE, o.blink))
+  brows(eyes, face, '#6a3a22')
+  // mouth
+  const mx = 128, my = -100
+  if (m > 0.1) { const p = E(mx, my + 6, 10 + 6 * m, 4 + 14 * m); paint(p, '#6a1e28', '#6a1e28', { lw: 3, rim: false }) }
+  else if (face === 'sad') line([mx - 12, my + 8, mx, my, mx + 12, my + 8], '#4a1a10', 5)
+  else line([mx - 14, my, mx, my + 10, mx + 12, my - 2], '#4a1a10', 5)
+  faceBox(25, -170, 185, -82)
+  // paws / props
+  const hold = o.hold
+  if (hold === 'bowl') { leafBowl(110, -40, 62, null) }
+  if (hold === 'berries') { leafBowl(150 + (o.reach || 0), -70, 66, 'berries') }
+  if (hold === 'acorns') { leafBowl(110, -40, 62, 'acorns') }
+  if (hold) { paint(E(70 + (hold === 'berries' ? 50 + (o.reach || 0) : 0), -55, 16, 13), grad(70, -55, 16, '#6a4030'), '#6a4030', { lw: 3, rim: false }); paint(E(140 + (hold === 'berries' ? 50 + (o.reach || 0) : 0), -55, 16, 13), grad(140, -55, 16, '#6a4030'), '#6a4030', { lw: 3, rim: false }) }
+  CUR_F = pf; CUR_S = ps; ctx.restore()
+}
+
+function drawFrog(o) {
+  const s = o.s || 1, sq = o.sq || 0, G = '#6cbf58'
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * (1 + sq), s * (1 - sq)); const ps = CUR_S; CUR_S = s; CUR_F = 1
+  softShadow(0, 4, 115, 20)
+  paint(E(-82, -24, 40, 28, -0.3), grad(-82, -24, 40, G), G); paint(E(82, -24, 40, 28, 0.3), grad(82, -24, 40, G), G)
+  paint(E(0, -62, 98, 64), grad(0, -62, 98, G), G, { w: 3 })
+  paint(E(6, -44, 62, 36), grad(6, -44, 62, '#dcefa4'), '#dcefa4', { lw: 3, rim: false })
+  for (const ex of [-42, 42]) paint(E(ex, -116, 32, 30), grad(ex, -116, 32, G), G, { w: 5 })
+  const face = o.face || 'neutral'
+  ;[-42, 42].forEach((ex, i) => {
+    const open = o.sleep ? (i === 1 ? (o.oneEye || 0) : 0) : 1
+    if (open < 0.2) { line([ex - 16, -114, ex, -104, ex + 16, -114], '#24401a', 6) }
+    else eye(ex, -116, 21, 21 * open, face === 'happy' ? 'happyc' : 'neutral', i, o.look || [0, 4], G, o.blink)
+  })
+  if (face === 'grumpy' || o.oneEye > 0.2) line([22, -152, 42, -146, 62, -150], '#24401a', 7)
+  softBlob(-58, -60, 18, 11, '#ff8a8a', 0.5); softBlob(58, -60, 18, 11, '#ff8a8a', 0.5)
+  const m = o.mouth || 0
+  if (m > 0.1) paint(E(0, -66, 26, 6 + 18 * m), '#6a1e28', '#6a1e28', { lw: 3, rim: false })
+  else if (face === 'happy') line([-40, -72, 0, -50, 40, -72], '#24401a', 6)
+  else line([-40, -66, 0, -58, 40, -66], '#24401a', 6)
+  faceBox(-70, -150, 70, -45)
+  paint(E(-36, -4, 22, 10), grad(-36, -4, 22, G), G, { lw: 4 }); paint(E(36, -4, 22, 10), grad(36, -4, 22, G), G, { lw: 4 })
+  if (o.acorn) acorn(40, -42, 22, 0.4)
+  CUR_S = ps; ctx.restore()
+}
+function drawBunny(o) {
+  const s = o.s || 1, f = o.f || 1, G = '#bcb4c6', face = o.face || 'neutral'
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * f, s); const ps = CUR_S, pf = CUR_F; CUR_S = s; CUR_F = f
+  softShadow(0, 4, 100, 20)
+  paint(E(-70, -50, 26, 26), grad(-70, -50, 26, '#f4f0f6'), '#f4f0f6', { lw: 4 })
+  paint(E(0, -80, 70, 82), grad(0, -80, 82, G), G)
+  paint(E(10, -70, 40, 52), grad(10, -70, 52, '#efe9f2'), '#efe9f2', { lw: 3, rim: false })
+  const droop = face === 'sad' ? 1 : 0
+  for (const [ex, r0] of [[-22, -0.25], [28, 0.2]]) {
+    ctx.save(); ctx.translate(ex, -250); ctx.rotate(r0 + droop * (ex < 0 ? -1.1 : 1.1) + Math.sin(T * 3 + ex) * 0.04)
+    paint(E(0, -70, 22, 72), grad(0, -70, 72, G), G); ctx.fillStyle = '#f2a6b4'; ctx.fill(E(0, -66, 11, 54)); ctx.restore()
+  }
+  paint(E(4, -228, 78, 68), grad(4, -228, 78, G), G, { w: 4 })
+  const eyes = [[-22, -236, 18, 22], [32, -236, 18, 22]]
+  eyes.forEach(([x, y, rx, ry], i) => eye(x, y, rx, ry, face, i, o.look || [3, 0], G, o.blink))
+  brows(eyes, face, '#5a5060')
+  softBlob(-40, -206, 16, 10, '#ff8aa0', 0.55); softBlob(52, -206, 16, 10, '#ff8aa0', 0.55)
+  paint(E(6, -208, 10, 7), '#e87890', '#e87890', { lw: 3, rim: false })
+  if (face === 'sad') line([-6, -184, 6, -192, 18, -184], '#4a3040', 5)
+  else line([-8, -192, 6, -180, 20, -192], '#4a3040', 5)
+  faceBox(-45, -262, 55, -175)
+  if (o.hold === 'bowl') leafBowl(20, -40, 55, null)
+  if (o.hold === 'acorn') { acorn(70, -110, 26, 0.3); paint(E(52, -100, 15, 12), grad(52, -100, 15, G), G, { lw: 3 }) }
+  CUR_S = ps; CUR_F = pf; ctx.restore()
+}
+function drawBird(o) {
+  const s = o.s || 1, f = o.f || 1, B = '#4f8fd9', face = o.face || 'neutral'
+  ctx.save(); ctx.translate(o.x, o.y); ctx.scale(s * f, s); const ps = CUR_S, pf = CUR_F; CUR_S = s; CUR_F = f
+  paint(new Path2D('M -60 -50 L -100 -70 L -95 -40 Z'), grad(-80, -55, 30, B), B, { lw: 4 })
+  paint(E(0, -60, 62, 56), grad(0, -60, 62, B), B)
+  paint(E(10, -44, 38, 30), grad(10, -44, 38, '#f6d8b0'), '#f6d8b0', { lw: 3, rim: false })
+  const flap = o.fly ? Math.sin(T * 22) : 0
+  ctx.save(); ctx.translate(-14, -66); ctx.rotate(-0.4 - flap * 0.9)
+  paint(E(-20, 0, 40, 20), grad(-20, 0, 40, dark(B, 0.15)), B, { lw: 4 }); ctx.restore()
+  const eyes = [[2, -82, 13, 16], [30, -82, 13, 16]]
+  eyes.forEach(([x, y, rx, ry], i) => eye(x, y, rx, ry, face, i, [3, 0], B, o.blink))
+  brows(eyes, face, '#1e3a66')
+  faceBox(-15, -100, 85, -50)
+  paint(new Path2D('M 50 -70 L 82 -62 L 50 -54 Z'), '#f5a623', '#f5a623', { lw: 3, rim: false })
+  if (!o.fly) { line([-8, -6, -8, 6, -14, 10], '#e09020', 4); line([12, -6, 12, 6, 6, 10], '#e09020', 4) }
+  CUR_S = ps; CUR_F = pf; ctx.restore()
+}
+
+// ============================================================ the set
+function camApply(d, o) {
+  const z = 1 + ((o.z || 1) - 1) * d
+  ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2 - (o.px || 0) * d, -H / 2 - (o.py || 0) * d)
+}
+function layer(d, o, fn) { ctx.save(); camApply(d, o); fn(); ctx.restore() }
+
+function tree(x, y, h, P, place, seed) {
+  const tw = h * 0.055
+  CUR_F = 1; CUR_S = 1
+  // branches
+  ctx.lineCap = 'round'
+  const br = [[-0.55, 0.62, 0.32], [0.6, 0.55, 0.3], [-0.2, 0.8, 0.25], [0.35, 0.76, 0.22]]
+  for (const [dx, hy, len] of br) {
+    const bx = x, by = y - h * hy, ex = x + dx * h * len * 1.6, ey = by - h * len * 0.7
+    ctx.strokeStyle = dark(P.trunk, 0.5); ctx.lineWidth = tw * 0.62; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(bx + (ex - bx) * 0.5, by - 10, ex, ey); ctx.stroke()
+    ctx.strokeStyle = P.trunk; ctx.lineWidth = tw * 0.45; ctx.stroke()
+    if (place === 'snow') { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = tw * 0.22; ctx.beginPath(); ctx.moveTo(bx + (ex - bx) * 0.2, by - tw * 0.3 - (by - ey) * 0.15); ctx.quadraticCurveTo(bx + (ex - bx) * 0.55, by - 10 - tw * 0.3, ex, ey - tw * 0.25); ctx.stroke() }
+  }
+  const tp = new Path2D(`M ${x - tw * 1.8} ${y + 10} Q ${x - tw * 0.8} ${y - h * 0.1} ${x - tw * 0.7} ${y - h * 0.5} L ${x - tw * 0.35} ${y - h * 0.92} L ${x + tw * 0.35} ${y - h * 0.92} L ${x + tw * 0.7} ${y - h * 0.5} Q ${x + tw * 0.8} ${y - h * 0.1} ${x + tw * 1.8} ${y + 10} Z`)
+  const lg = ctx.createLinearGradient(x - tw, 0, x + tw, 0); lg.addColorStop(0, lite(P.trunk, 0.3)); lg.addColorStop(0.5, P.trunk); lg.addColorStop(1, dark(P.trunk, 0.45))
+  paint(tp, lg, P.trunk, { lw: 5, rim: false })
+  ctx.strokeStyle = dark(P.trunk, 0.35); ctx.lineWidth = 3
+  for (let k = 0; k < 4; k++) { const bx = x - tw * 0.4 + k * tw * 0.27; ctx.beginPath(); ctx.moveTo(bx, y - h * 0.05 - k * 20); ctx.quadraticCurveTo(bx + 6, y - h * 0.25, bx - 2, y - h * (0.38 + 0.03 * k)); ctx.stroke() }
+  if (place === 'snow') { paint(E(x, y + 6, tw * 2.6, tw * 0.6), '#f4f8fc', '#b9c8de', { lw: 3, rim: false }); return }
+  const n = place === 'grey' ? 6 : 10, cy = y - h * 0.74
+  const blobs = []
+  for (let k = 0; k < n; k++) {
+    const a = hash(seed * 11 + k) * TAU, rr = hash(seed * 7 + k * 3) * h * 0.16
+    blobs.push([x + Math.cos(a) * rr * 1.3, cy + Math.sin(a) * rr * 0.8 - (k < 3 ? h * 0.08 : 0), h * (0.12 + 0.07 * hash(seed + k)), P.can[Math.floor(hash(seed * 5 + k) * P.can.length)]])
+  }
+  const c0 = P.can[seed % P.can.length], c1 = P.can[(seed * 3 + 1) % P.can.length]
+  ctx.save(); ctx.translate(wob(seed), wob(seed + 1)); ctx.fillStyle = dark(c0, 0.6)
+  for (const [bx, by, r] of blobs) { ctx.beginPath(); ctx.arc(bx, by, r + 5, 0, TAU); ctx.fill() }
+  ctx.restore()
+  const U = new Path2D(); for (const [bx, by, r] of blobs) { U.moveTo(bx + r, by); U.arc(bx, by, r, 0, TAU) }
+  const cg = ctx.createRadialGradient(x - h * 0.14, cy - h * 0.16, 10, x, cy, h * 0.42)
+  cg.addColorStop(0, lite(c0, 0.35)); cg.addColorStop(0.55, c0); cg.addColorStop(1, dark(c0, 0.45))
+  ctx.fillStyle = cg; ctx.fill(U)
+  texOver(U, 0.7, 1.2)
+  ctx.save(); ctx.clip(U)
+  for (let k = 0; k < 4; k++) softBlob(x + (hash(seed * 9 + k) - 0.5) * h * 0.3, cy + (hash(seed * 4 + k) - 0.5) * h * 0.25, h * 0.1, h * 0.08, c1, 0.55)
+  softBlob(x + h * 0.08, cy + h * 0.1, h * 0.2, h * 0.12, dark(c0, 0.5), 0.35)
+  ctx.lineCap = 'round'
+  for (const [bx, by, r] of blobs) { ctx.strokeStyle = 'rgba(255,248,210,0.35)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(bx, by, r * 0.78, PI * 1.08, PI * 1.42); ctx.stroke()
+    ctx.strokeStyle = 'rgba(30,40,30,0.18)'; ctx.beginPath(); ctx.arc(bx, by, r * 0.85, PI * 0.15, PI * 0.5); ctx.stroke() }
+  ctx.restore()
+  for (let k = 0; k < 34; k++) {
+    const b = blobs[k % n], a = hash(seed * 3 + k * 1.7) * TAU, rr = hash(seed + k * 2.3) * b[2] * 0.85
+    const lx = b[0] + Math.cos(a) * rr, ly = b[1] + Math.sin(a) * rr
+    if (place === 'spring' && k % 2) { ctx.fillStyle = '#fbd6e2'; ctx.beginPath(); ctx.arc(lx, ly, 7, 0, TAU); ctx.fill(); ctx.fillStyle = '#f08fb0'; ctx.beginPath(); ctx.arc(lx, ly, 2.5, 0, TAU); ctx.fill() }
+    else { ctx.fillStyle = k % 3 ? 'rgba(255,250,210,0.35)' : 'rgba(30,50,40,0.25)'; ctx.beginPath(); ctx.ellipse(lx, ly, 9, 5, a, 0, TAU); ctx.fill() }
+  }
+}
+function prop(type, x, y, sc, place) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(sc, sc); CUR_S = sc; CUR_F = 1
+  const snow = place === 'snow'
+  if (type === 'mush') {
+    paint(new Path2D('M -12 0 Q -16 -30 -9 -48 L 9 -48 Q 16 -30 12 0 Z'), grad(0, -24, 24, '#f4e8d0'), '#f4e8d0', { lw: 4 })
+    const cap = new Path2D('M -46 -44 Q -40 -92 0 -94 Q 40 -92 46 -44 Q 0 -36 -46 -44 Z')
+    paint(cap, grad(0, -68, 46, snow ? '#b94a4a' : '#d9443a'), '#d9443a', { lw: 4 })
+    ctx.fillStyle = '#fff4e6'; for (const [a, b, r] of [[-22, -68, 7], [8, -80, 8], [26, -58, 6], [-4, -56, 5]]) { ctx.beginPath(); ctx.arc(a, b, r, 0, TAU); ctx.fill() }
+    if (snow) paint(new Path2D('M -44 -60 Q -30 -100 0 -100 Q 34 -100 44 -60 Q 0 -74 -44 -60 Z'), '#ffffff', '#c8d6ea', { lw: 3, rim: false })
+  } else if (type === 'flower' && !snow) {
+    const c = ['#ffcf3a', '#b884e0', '#ff8fb0', '#ffffff'][Math.floor(hash(x) * 4)]
+    line([0, 0, 4 + Math.sin(T * 2 + x) * 4, -40, Math.sin(T * 2 + x) * 8, -78], '#4f8a32', 5)
+    ctx.save(); ctx.translate(Math.sin(T * 2 + x) * 8, -80)
+    for (let k = 0; k < 6; k++) { ctx.save(); ctx.rotate(k / 6 * TAU); paint(E(0, -14, 8, 14), grad(0, -14, 14, c), c, { lw: 3, rim: false }); ctx.restore() }
+    paint(E(0, 0, 8, 8), '#f0a020', '#f0a020', { lw: 2, rim: false }); ctx.restore()
+  } else if (type === 'stone' || (type === 'flower' && snow)) {
+    paint(new Path2D('M -60 0 Q -64 -40 -20 -52 Q 30 -60 56 -30 Q 66 -6 50 0 Z'), grad(0, -26, 60, '#9a9ca8'), '#9a9ca8', { lw: 5 })
+    if (snow) paint(new Path2D('M -50 -30 Q -30 -66 10 -58 Q 46 -50 56 -28 Q 0 -40 -50 -30 Z'), '#ffffff', '#c8d6ea', { lw: 3, rim: false })
+    else { ctx.fillStyle = 'rgba(110,160,70,0.8)'; ctx.fill(E(-18, -46, 22, 9, -0.2)) }
+  } else if (type === 'fern' && !snow) {
+    for (let k = -3; k <= 3; k++) {
+      const a = -PI / 2 + k * 0.32 + Math.sin(T * 1.6 + x * 0.01) * 0.05, L = 90 - Math.abs(k) * 10
+      ctx.save(); ctx.rotate(a + PI / 2)
+      line([0, 0, 8, -L * 0.5, 0, -L], '#3f7a3a', 5)
+      for (let j = 1; j < 6; j++) { ctx.fillStyle = j % 2 ? '#5f9e45' : '#4f8a3a'; ctx.beginPath(); ctx.ellipse(-7, -j * L / 6, 9, 4, 0.5, 0, TAU); ctx.ellipse(7, -j * L / 6, 9, 4, -0.5, 0, TAU); ctx.fill() }
+      ctx.restore()
+    }
+  } else if (type === 'bush' || (type === 'fern' && snow)) {
+    const c = place === 'grey' ? '#6f7a4e' : place === 'spring' ? '#7fbf4f' : snow ? '#5f7a6a' : '#5f9a3e'
+    for (const [a, b, r] of [[-40, -40, 44], [30, -44, 48], [0, -72, 46]]) paint(E(a, b, r, r), grad(a, b, r, c), c, { lw: 5 })
+    if (snow) paint(new Path2D('M -80 -54 Q -40 -130 0 -118 Q 50 -130 80 -60 Q 0 -86 -80 -54 Z'), '#ffffff', '#c8d6ea', { lw: 3, rim: false })
+    else if (place !== 'grey') for (let k = 0; k < 6; k++) berry(-50 + hash(k + x) * 100, -30 - hash(k * 3 + x) * 70, 7)
+  } else if (type === 'sign') {
+    paint(new Path2D('M -8 0 L -8 -110 L 8 -110 L 8 0 Z'), '#8a5a34', '#8a5a34', { lw: 4 })
+    const p = new Path2D(); p.roundRect(-62, -150, 124, 52, 10); paint(p, grad(0, -124, 60, '#b98250'), '#b98250', { lw: 5 })
+    line([-50, -132, 0, -128, 50, -134], '#7a4a2a', 3); line([-46, -114, 0, -118, 48, -112], '#7a4a2a', 3)
+    if (snow) paint(new Path2D('M -64 -148 Q 0 -170 64 -148 Q 0 -154 -64 -148 Z'), '#ffffff', '#c8d6ea', { lw: 3, rim: false })
+  } else if (type === 'grass' && !snow) {
+    const c = place === 'grey' ? '#6f7a4e' : '#4f8a32'
+    for (let k = -3; k <= 3; k++) line([k * 6, 0, k * 10, -30, k * 16 + Math.sin(T * 2.4 + x + k) * 6, -50 - (k % 2) * 14], c, 5)
+  }
+  ctx.restore()
+}
+const PROP_TYPES = ['mush', 'flower', 'stone', 'fern', 'bush', 'grass', 'flower', 'grass', 'flower', 'mush']
+function haze(P, hor, d, o, a0, a1, a2) { // atmospheric perspective: sky colour laid over what is already in this buffer
+  layer(d, o, () => {
+    const c = rgb(lite(P.skyB, 0.25)), g = ctx.createLinearGradient(0, hor - 1500, 0, hor + 450)
+    g.addColorStop(0, `rgba(${c},${a0})`); g.addColorStop(0.77, `rgba(${c},${a1})`); g.addColorStop(1, `rgba(${c},${a2})`)
+    ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = g; ctx.fillRect(-1500, -1500, W + 3000, H + 3000)
+  })
+}
+function shafts(P, o, place, alpha) { // soft light shafts, drawn small and scaled up so they are soft
+  const warm = P.sun || o.warm, sx = o.sunX ?? (o.warm ? 900 : 160), sy = o.sunY ?? (o.warm ? -150 : 300)
+  const b = BUF.rays.getContext('2d'); b.setTransform(1, 0, 0, 1, 0, 0); b.clearRect(0, 0, 290, 520); b.setTransform(0.25, 0, 0, 0.25, 10, 20)
+  const col = warm ? '255,226,160' : '225,236,255', base = warm ? 0.34 : 0.17, dir = Math.atan2(1400 - sy, 540 - sx)
+  for (let k = 0; k < 6; k++) {
+    const a = dir + (k - 2.5) * 0.16 + Math.sin(T * 0.4 + k * 1.7) * 0.025, wdt = 0.03 + 0.035 * hash(k * 3.1 + 2), L = 2600
+    const flick = base * (0.65 + 0.35 * Math.sin(T * 0.9 + k * 2.1)) * (0.6 + 0.4 * hash(k * 7))
+    const g = b.createLinearGradient(sx, sy, sx + Math.cos(a) * L, sy + Math.sin(a) * L)
+    g.addColorStop(0, `rgba(${col},${flick})`); g.addColorStop(0.55, `rgba(${col},${flick * 0.45})`); g.addColorStop(1, `rgba(${col},0)`)
+    b.fillStyle = g; b.beginPath(); b.moveTo(sx, sy); b.lineTo(sx + Math.cos(a - wdt) * L, sy + Math.sin(a - wdt) * L); b.lineTo(sx + Math.cos(a + wdt) * L, sy + Math.sin(a + wdt) * L); b.fill()
+  }
+  MAIN.save(); MAIN.setTransform(1, 0, 0, 1, 0, 0); MAIN.globalCompositeOperation = 'screen'; MAIN.globalAlpha = alpha; MAIN.filter = 'blur(10px)'
+  MAIN.drawImage(BUF.rays, -40, -80, 290 * 4, 520 * 4); MAIN.restore()
+}
+function nearLayer(place, P, o) { // close and very blurred: grass/snow along the bottom + an overhanging branch in a top corner
+  const snow = place === 'snow'
+  if (snow) {
+    for (let k = 0; k < 6; k++) { ctx.fillStyle = k % 2 ? '#f2f6fb' : '#dfe8f4'; ctx.beginPath(); ctx.ellipse(-100 + k * 260, H + 40, 200, 90 + 30 * hash(k), 0, 0, TAU); ctx.fill() }
+  } else {
+    const c = place === 'grey' ? '#46523a' : place === 'spring' ? '#4f8a35' : '#355f2a'
+    for (let k = 0; k < 26; k++) {
+      const x = -200 + k * 60 + hash(k) * 30, hgt = 90 + hash(k * 3) * 120
+      if (x > 250 && x < 830 && hgt > 150) continue
+      ctx.fillStyle = k % 3 ? c : dark(c, 0.3); ctx.beginPath(); ctx.moveTo(x - 20, H + 40)
+      ctx.quadraticCurveTo(x + Math.sin(T * 1.8 + k) * 20, H - hgt * 0.5, x + 10 + Math.sin(T * 1.8 + k) * 30, H - hgt); ctx.quadraticCurveTo(x + 6, H - hgt * 0.4, x + 22, H + 40); ctx.fill()
+    }
+    for (const [x, c] of [[60, P.leaf[0] || '#e8a23a'], [1010, P.leaf[1] || '#d9672b']]) { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, H - 40, 90, 46, 0.6, 0, TAU); ctx.fill() }
+  }
+  const side = o.fgTop ?? ((o.sunX ?? 160) < 540 ? 'r' : 'l')
+  if (!side) return
+  ctx.save(); if (side === 'l') { ctx.translate(W, 0); ctx.scale(-1, 1) }
+  ctx.translate(W + 40, -70); ctx.rotate(-0.42 + Math.sin(T * 0.8) * 0.03)
+  ctx.strokeStyle = snow ? '#4a3a3a' : dark(P.trunk, 0.35); ctx.lineCap = 'round'; ctx.lineWidth = 34
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-180, 60, -360, 40); ctx.stroke()
+  ctx.lineWidth = 16; ctx.beginPath(); ctx.moveTo(-200, 55); ctx.quadraticCurveTo(-260, 130, -320, 170); ctx.stroke()
+  if (snow) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 18; ctx.beginPath(); ctx.moveTo(-20, -14); ctx.quadraticCurveTo(-180, 44, -350, 24); ctx.stroke() }
+  else {
+    const cols = place === 'spring' ? ['#f7b6c8', '#9bd35d', '#fbd3de', '#7fc24f'] : P.leaf.length ? [...P.leaf, '#86b13f'] : ['#9b7a4a']
+    for (let k = 0; k < 16; k++) {
+      const u = hash(k * 4.7), x = -40 - u * 330 + (hash(k) - 0.5) * 40, y = 40 + (hash(k * 2.3) - 0.5) * 110 + u * 30
+      ctx.save(); ctx.translate(x, y); ctx.rotate(hash(k * 9) * TAU + Math.sin(T * 1.5 + k) * 0.15); ctx.fillStyle = cols[k % cols.length]
+      ctx.beginPath(); ctx.moveTo(-46, 0); ctx.quadraticCurveTo(0, -36, 46, 0); ctx.quadraticCurveTo(0, 36, -46, 0); ctx.fill(); ctx.restore()
+    }
+  }
+  ctx.restore()
+}
+function scene(place, o, chars) {
+  const P = PAL[place]; RIM = o.rim || P.rim
+  const hor = o.hor, dof = o.dof ?? 0.3
+  // 1. FAR: sky and far hills, hazy, lighter and bluer, and the most blurred
+  inBuf(BUF.far, () => {
+    layer(0.08, o, () => {
+      const g = ctx.createLinearGradient(0, -400, 0, Math.max(hor, 600)); g.addColorStop(0, P.skyT); g.addColorStop(1, P.skyB)
+      ctx.fillStyle = g; ctx.fillRect(-1500, -1500, W + 3000, H + 3000)
+      for (let k = 0; k < 7; k++) softBlob(-200 + hash(k * 9) * 1500, hash(k * 4) * hor * 0.9, 300, 160, k % 2 ? '#ffffff' : P.skyT, 0.18)
+      if (P.sun) { softBlob(o.sunX ?? 160, o.sunY ?? 300, 520, 520, P.sun, 0.75); softBlob(o.sunX ?? 160, o.sunY ?? 300, 120, 120, '#ffffff', 0.9) }
+      for (let k = 0; k < 4; k++) {
+        const cx = ((-300 + k * 520 + T * (10 + k * 3)) % 1800) - 300, cy = 180 + hash(k * 2.7) * Math.max(200, hor - 700)
+        for (let j = 0; j < 5; j++) softBlob(cx + (j - 2) * 70, cy + Math.sin(j * 1.7) * 20, 110, 60, P.cloud, 0.75)
+      }
+      texOver(null, 0.45, 2.6)
+      if (place === 'autumn' || place === 'spring') {
+        ctx.strokeStyle = 'rgba(70,60,80,0.55)'; ctx.lineWidth = 4; ctx.lineCap = 'round'
+        for (let k = 0; k < 3; k++) { const bx = ((T * 60 + k * 140) % 1400) - 200, by = 260 + k * 50 + Math.sin(T + k) * 10, fl = Math.sin(T * 9 + k) * 8
+          ctx.beginPath(); ctx.moveTo(bx - 16, by - fl); ctx.quadraticCurveTo(bx - 6, by - 8, bx, by); ctx.quadraticCurveTo(bx + 6, by - 8, bx + 16, by - fl); ctx.stroke() }
+      }
+    })
+    if (hor < H + 300) layer(0.25, o, () => {
+      for (const [dy, c, amp, ph] of [[-300, P.far2, 70, 1], [-150, P.far1, 90, 2.3]]) {
+        const hill = new Path2D(); hill.moveTo(-1500, H + 1500)
+        for (let x = -1500; x <= W + 1500; x += 120) hill.lineTo(x, hor + dy + Math.sin(x * 0.004 + ph) * amp + Math.sin(x * 0.011 + ph) * 25)
+        hill.lineTo(W + 1500, H + 1500); ctx.fillStyle = c; ctx.fill(hill)
+        for (let k = 0; k < 16; k++) { const x = -800 + k * 180 + hash(k + ph) * 60, y = hor + dy + Math.sin(x * 0.004 + ph) * amp + Math.sin(x * 0.011 + ph) * 25
+          ctx.fillStyle = dark(c, 0.12); ctx.beginPath(); ctx.ellipse(x, y - 30, 40 + 20 * hash(k * 3), 60, 0, 0, TAU); ctx.fill() }
+        texOver(hill, 0.5, 1.8)
+      }
+    })
+    haze(P, hor, 0.25, o, 0.25, 0.55, 0.45)
+  })
+  blit(BUF.far, 4 + 8 * dof)
+  // 2. MIDDLE: ground, trees and the props furthest back, softly hazed and a little blurred
+  const items = []
+  for (let k = 0; k < 24; k++) items.push({ r: hash(k * 3.17 + 0.5) * 0.62, x: -350 + hash(k * 7.91) * 1800, type: PROP_TYPES[k % PROP_TYPES.length] })
+  if (!o.noSign) items.push({ r: 0.12, x: o.signX ?? 930, type: 'sign' })
+  items.sort((a, b) => a.r - b.r)
+  const cut = dof >= 0.6 ? 0.3 : 0.12
+  const drawProps = (list) => { for (const it of list) {
+    const y = hor + 30 + it.r * (H + 100 - hor) * (o.propSpread || 0.55), sc = (0.55 + it.r * 1.1) * (o.propScale || 1)
+    if (it.type !== 'grass' && it.type !== 'flower') { CUR_F = 1; ctx.save(); ctx.translate(it.x, y); ctx.scale(sc, sc); softShadow(0, 0, 60, 12); ctx.restore() }
+    prop(it.type, it.x, y, sc, place)
+  } }
+  inBuf(BUF.mid, () => {
+    layer(0.85, o, () => {
+      const g = ctx.createLinearGradient(0, hor - 40, 0, H + 200); g.addColorStop(0, P.gT); g.addColorStop(1, P.gB)
+      const gp = new Path2D(); gp.moveTo(-1500, H + 1500)
+      for (let x = -1500; x <= W + 1500; x += 90) gp.lineTo(x, hor + Math.sin(x * 0.006) * 18)
+      gp.lineTo(W + 1500, H + 1500); ctx.fillStyle = g; ctx.fill(gp)
+      for (let k = 0; k < 14; k++) {
+        const x = -300 + hash(k * 5.3) * 1700, y = hor + 60 + hash(k * 2.1) * (H + 200 - hor)
+        softBlob(x, y, 220, 60, k % 2 ? P.sh : '#fff6dc', place === 'snow' ? 0.2 : 0.16)
+      }
+      // painted dabs on the ground, bigger toward the camera
+      ctx.save(); ctx.clip(gp); ctx.lineCap = 'round'
+      const dabs = place === 'snow' ? ['rgba(255,255,255,0.55)', 'rgba(150,170,215,0.22)'] : place === 'grey' ? ['rgba(160,160,110,0.35)', 'rgba(50,70,50,0.25)'] : ['rgba(230,240,140,0.35)', 'rgba(40,90,40,0.28)', 'rgba(255,220,140,0.25)']
+      for (let k = 0; k < 170; k++) {
+        const q = hash(k * 2.7 + 0.3), y = hor + 10 + q * q * (H + 300 - hor), x = -400 + hash(k * 6.1) * 1900, sz = 0.4 + 1.6 * q
+        ctx.strokeStyle = dabs[k % dabs.length]; ctx.lineWidth = (4 + 6 * hash(k)) * sz
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 20 * sz, y - (place === 'snow' ? 4 : 10) * sz, x + (40 + 30 * hash(k * 3)) * sz, y - (place === 'snow' ? 2 : 4) * sz); ctx.stroke()
+      }
+      ctx.restore()
+      texOver(gp, 0.55, 1.6)
+      if (place === 'snow') for (let k = 0; k < 40; k++) { const x = -300 + hash(k * 9.1) * 1700, y = hor + 20 + hash(k * 3.9) * (H - hor); const tw = 0.5 + 0.5 * Math.sin(T * 5 + k)
+        ctx.fillStyle = `rgba(255,255,255,${tw})`; ctx.beginPath(); ctx.arc(x, y, 3, 0, TAU); ctx.fill() }
+    })
+    if (!o.noTrees) layer(0.6, o, () => {
+      const xs = o.trees || [-420, -120, 160, 880, 1160, 1460]
+      xs.forEach((x, k) => tree(x, hor + 30, (o.treeH || 1250) * (0.85 + 0.3 * hash(k * 7)), P, place, k + 1))
+    })
+    layer(1, o, () => drawProps(items.filter((it) => it.r < cut)))
+    haze(P, hor, 0.6, o, 0.12, 0.34, 0)
+  })
+  blit(BUF.mid, 0.8 + 5 * dof)
+  // 3. light shafts between the set and the characters
+  if (!o.noRays) shafts(P, o, place, 1)
+  // 4. SHARP: front props and the characters (the focus)
+  layer(1, o, () => {
+    drawProps(items.filter((it) => it.r >= cut))
+    if (place !== 'snow') { for (let k = 0; k < 30; k++) { const x = -300 + hash(k * 4.4) * 1700, y = hor + 40 + hash(k * 6.6) * (H - hor) * 0.6
+      prop('grass', x, y, 0.6 + 0.6 * (y - hor) / (H - hor), place) } }
+    CUR_S = 1; CUR_F = 1
+    chars()
+  })
+  if (!o.noRays) shafts(P, o, place, 0.3) // a little light in front, too
+  // 5. NEAR: close to the lens, very blurred
+  if (!o.noFg) { inBuf(BUF.fg, () => layer(1.4, o, () => nearLayer(place, P, o))); blit(BUF.fg, 13 + 6 * dof) }
+  particles(place, o)
+}
+function leafShape(x, y, r, a, c) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(1, 0.55 + 0.45 * Math.cos(T * 3 + x))
+  ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.quadraticCurveTo(0, -r * 0.8, r, 0); ctx.quadraticCurveTo(0, r * 0.8, -r, 0); ctx.fill()
+  ctx.strokeStyle = dark(c, 0.4); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * 0.8, 0); ctx.lineTo(r * 0.8, 0); ctx.stroke(); ctx.restore()
+}
+function particles(place, o) {
+  const P = PAL[place]
+  if (P.leaf.length && place !== 'spring') {
+    for (let k = 0; k < (o.leaves ?? 12); k++) {
+      const sp = 90 + hash(k * 3) * 80, y = ((T * sp + hash(k) * 2200) % 2200) - 150
+      const x = hash(k * 7) * W + Math.sin(T * 1.4 + k) * 70 + (place === 'grey' ? T * 40 % 200 : 0)
+      leafShape(x, y, 16 + hash(k * 5) * 14, T * 2 + k, P.leaf[k % P.leaf.length])
+    }
+  }
+  if (place === 'snow') {
+    for (let k = 0; k < (o.flakes ?? 90); k++) {
+      const near = k % 9 === 0, sp = near ? 260 : 70 + hash(k * 3) * 90, y = ((T * sp + hash(k) * 2100) % 2100) - 100
+      const x = (hash(k * 7) * (W + 200) - 100 + Math.sin(T * 1.2 + k) * 40 + T * (o.wind || 20)) % (W + 100)
+      if (near) { ctx.save(); ctx.filter = 'blur(4px)'; ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(x, y, 16, 0, TAU); ctx.fill(); ctx.restore() }
+      else { ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(x, y, 3 + hash(k * 5) * 5, 0, TAU); ctx.fill() }
+    }
+  }
+  if (place === 'spring' || place === 'autumn') {
+    if (place === 'spring') for (let k = 0; k < 18; k++) {
+      const y = ((T * (60 + hash(k) * 50) + hash(k * 2) * 2000) % 2000) - 80, x = (hash(k * 9) * W + Math.sin(T + k) * 80)
+      leafShape(x, y, 10, T * 2 + k, P.leaf[k % 3])
+    }
+    for (let k = 0; k < 2; k++) { // butterflies
+      const bx = 200 + k * 600 + Math.sin(T * 0.9 + k * 2) * 160, by = (o.bflyY ?? 900) + k * 120 + Math.sin(T * 1.7 + k) * 80, fl = Math.abs(Math.sin(T * 14 + k))
+      const c = k ? '#ffd23f' : '#ff8fb0'
+      ctx.save(); ctx.translate(bx, by); ctx.fillStyle = c; ctx.strokeStyle = dark(c, 0.5); ctx.lineWidth = 2
+      for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sgn * 14 * fl, -4, 14 * fl + 2, 18, sgn * 0.3, 0, TAU); ctx.fill(); ctx.stroke() }
+      ctx.fillStyle = '#3a2a2a'; ctx.fillRect(-2, -12, 4, 22); ctx.restore()
+    }
+  }
+}
+function nutPile(cx, by, w, h, seed) {
+  CUR_F = 1; CUR_S = 1
+  paint(new Path2D(`M ${cx - w / 2} ${by} Q ${cx - w * 0.3} ${by - h * 1.05} ${cx} ${by - h} Q ${cx + w * 0.3} ${by - h * 1.05} ${cx + w / 2} ${by} Z`), grad(cx, by - h * 0.5, w * 0.5, '#8a5a30'), '#8a5a30', { lw: 6 })
+  const nuts = []
+  for (let k = 0; k < (w > 900 ? 190 : 90); k++) {
+    const hy = 1 - Math.sqrt(hash(k * 3.3 + seed)), x = cx + (hash(k * 7.7 + seed) - 0.5) * w * 0.92 * (1 - hy * 0.85), y = by - hy * h * 0.98 + 10
+    nuts.push([x, y, (hash(k * 1.9) - 0.5) * 1.6])
+  }
+  nuts.sort((a, b) => a[1] - b[1])
+  for (const [x, y, r] of nuts) acorn(x, y, w > 900 ? 36 : 30, r)
+}
+function hole(x, y, w) {
+  CUR_F = 1; CUR_S = 1
+  paint(E(x, y, w * 1.25, w * 0.42), grad(x, y - 10, w, '#ffffff'), '#c0cfe6', { lw: 4, rim: false })
+  ctx.fillStyle = '#5b4a5e'; ctx.fill(E(x, y + 4, w * 0.85, w * 0.26)); ctx.fillStyle = '#3a2c40'; ctx.fill(E(x, y + 8, w * 0.6, w * 0.16))
+  for (let k = 0; k < 5; k++) { ctx.fillStyle = '#8a6a5a'; ctx.beginPath(); ctx.arc(x - w + hash(x + k) * w * 2, y - w * 0.3 - hash(k + y) * 10, 6, 0, TAU); ctx.fill() }
+}
+function snowPuff(x, y, t0, size = 1) {
+  const k = (T - t0) / 0.7
+  if (k < 0 || k > 1) return
+  for (let i = 0; i < 12; i++) {
+    const a = -PI / 2 + (hash(i * 3 + t0) - 0.5) * 2.2, v = 260 + hash(i + t0 * 7) * 260
+    const px = x + Math.cos(a) * v * k * size, py = y + Math.sin(a) * v * k * size + 700 * k * k * size
+    ctx.fillStyle = `rgba(255,255,255,${1 - k})`; ctx.strokeStyle = `rgba(160,180,215,${1 - k})`; ctx.lineWidth = 3
+    ctx.beginPath(); ctx.arc(px, py, (10 + hash(i) * 14) * size, 0, TAU); ctx.fill(); ctx.stroke()
+  }
+}
+function heart(x, y, r, a) {
+  ctx.save(); ctx.translate(x, y); ctx.globalAlpha = a; ctx.scale(r / 20, r / 20)
+  const p = new Path2D('M 0 14 C -26 -4 -18 -26 0 -12 C 18 -26 26 -4 0 14 Z')
+  CUR_S = 1; CUR_F = 1; paint(p, grad(0, -4, 20, '#ff6f8a'), '#ff6f8a', { lw: 3, rim: false }); ctx.restore()
+}
+function sparkle(x, y, r, a) {
+  ctx.save(); ctx.translate(x, y); ctx.globalAlpha = a; ctx.fillStyle = '#fff6c8'
+  ctx.beginPath(); ctx.moveTo(0, -r); ctx.quadraticCurveTo(0, 0, r, 0); ctx.quadraticCurveTo(0, 0, 0, r); ctx.quadraticCurveTo(0, 0, -r, 0); ctx.quadraticCurveTo(0, 0, 0, -r); ctx.fill()
+  softBlob(0, 0, r * 1.2, r * 1.2, '#fff2a0', 0.5); ctx.restore()
+}
+
+// ============================================================ shots
+const tMine = () => LN('Mine').words
+const SH = {
+  hook(u, d) {
+    const p = u / d
+    scene('autumn', { hor: 1640, z: 1 + 0.07 * ease(p), sunX: 140, sunY: 330, noSign: true, dof: 0.5 }, () => {
+      nutPile(540, 2000, 1250, 580, 1)
+      drawSammy({ x: 560, y: 1440, s: 1.75, face: 'smug', arms: 'cross', sq: 0.02 * Math.sin(T * 5), blink: blinking(1, T), look: [6, 2] })
+    })
+    return { x: 560, y: 1060 }
+  },
+  pile(u, d) {
+    const p = u / d
+    scene('autumn', { hor: 1180, z: 1.16 - 0.16 * easeOut(p), py: -40, sunX: 140, sunY: 260, dof: 0.3 }, () => {
+      nutPile(540, 1740, 1050, 640, 2)
+      drawSammy({ x: 540, y: 1125, s: 0.95, face: 'greedy', arms: 'up', sq: 0.04 * Math.sin(T * 8), blink: blinking(2, T) })
+    })
+    return { x: 560, y: 880 }
+  },
+  mine(u, d) {
+    const w = tMine(); let sq = 0
+    for (const wt of [w[0].s, w[1].s, w[3].s]) { const k = (T - wt) / 0.3; if (k >= 0 && k < 1) sq = Math.sin(k * PI) * 0.06 }
+    scene('autumn', { hor: 1500, z: 1.04, px: -20 + 40 * u / d, sunX: 100, sunY: 300, noSign: true, treeH: 1450, dof: 1 }, () => {
+      drawSammy({ x: 600, y: 1640, s: 2.45, face: 'greedy', arms: 'pile', mouth: mouthOf('S', T), sq, tail: 1.5, blink: false, look: [8, 2] })
+    })
+    return { x: 600, y: 1020 }
+  },
+  hide(u, d) {
+    const p = u / d, tr = wordT('He hid', 'rocks'), tl = wordT('He hid', 'logs')
+    const hop = clamp((T - (tr + 0.35)) / 0.5)
+    const x = lerp(420, 590, ease(hop)), y = lerp(1300, 1500, ease(hop)) - Math.sin(hop * PI) * 160
+    const sq = hop > 0 && hop < 1 ? -0.08 * Math.sin(hop * PI) : (T > tr + 0.85 && T < tr + 1.05 ? 0.08 : 0)
+    scene('autumn', { hor: 420, z: 1.0, px: -50 + 110 * ease(p), sunX: 100, sunY: -120, propSpread: 0.7, treeH: 900, dof: 0.15 }, () => {
+      prop('stone', 660, 1260, 2.4, 'autumn'); if (T > tr) acorn(780, 1262, 30, 0.5)
+      // log
+      CUR_S = 1; CUR_F = 1
+      const lg = new Path2D('M 740 1520 Q 735 1410 800 1400 L 1180 1400 L 1180 1520 Z')
+      paint(lg, grad(950, 1360, 200, '#8a5634'), '#8a5634', { lw: 6 })
+      paint(E(800, 1460, 52, 60), grad(800, 1460, 60, '#d9a874'), '#d9a874', { lw: 5, rim: false })
+      ctx.strokeStyle = '#a87a4a'; ctx.lineWidth = 3; for (const r of [36, 20]) { ctx.beginPath(); ctx.ellipse(800, 1460, r * 0.85, r, 0, 0, TAU); ctx.stroke() }
+      ctx.fillStyle = '#7da447'; ctx.fill(E(980, 1398, 60, 14))
+      if (T > tl) acorn(860, 1530, 30, 0.4)
+      const digging = hop <= 0 || T > tl - 0.1
+      drawSammy({ x, y, s: 1.1, face: 'smug', arms: digging ? 'dig' : 'up', dig: T * 16, lean: digging ? 0.25 : -0.1, sq, blink: blinking(3, T), look: [8, 6] })
+    })
+    return { x: 600, y: 1100 }
+  },
+  frog(u, d) {
+    const th = LN('Hey').start, tf = wordT('and even', 'frog'), k = (T - th) / 0.45
+    const jump = k > 0 && k < 1 ? Math.sin(k * PI) : 0
+    scene('autumn', { hor: 1080, z: 1 + 0.05 * u / d, sunX: 80, sunY: 250, signX: 120, dof: 0.4 }, () => {
+      CUR_S = 1; CUR_F = 1
+      paint(new Path2D('M 520 1420 Q 520 1360 680 1352 Q 850 1360 850 1420 Q 680 1450 520 1420 Z'), grad(680, 1390, 160, '#8f9a8c'), '#8f9a8c', { lw: 6 })
+      ctx.fillStyle = 'rgba(110,170,70,0.85)'; ctx.fill(E(650, 1360, 110, 18))
+      drawFrog({ x: 690, y: 1385 - jump * 120, s: 1.25, sleep: T < th, oneEye: T < th ? clamp((T - tf - 0.4) / 0.2) : 1, face: T >= th ? 'grumpy' : 'neutral', mouth: mouthOf('F', T), sq: T >= th ? 0.1 * Math.sin(k * PI * 2) * (1 - clamp(k)) : 0.015 * Math.sin(T * 3), acorn: T > tf + 0.1 })
+      if (T < th) for (let z = 0; z < 3; z++) { const zt = (T * 0.8 + z / 3) % 1
+        ctx.font = `bold ${40 + z * 12}px "Arial Rounded MT Bold", sans-serif`; ctx.fillStyle = `rgba(60,60,110,${1 - zt})`; ctx.fillText('z', 760 + zt * 60 + z * 10, 1220 - zt * 140 - z * 20) }
+      const scared = T >= th
+      drawSammy({ x: scared ? 330 - easeOut(k) * 40 : 390, y: 1440 - (scared ? Math.sin(clamp(k) * PI) * 70 : 0), s: 1.2, face: scared ? 'shock' : 'smug', arms: scared ? 'up' : 'give',
+        lean: scared ? -0.1 : 0.12, blink: !scared && blinking(4, T), sq: scared ? -0.06 * Math.sin(clamp(k) * PI) : 0, look: [10, 6] })
+    })
+    return { x: 640, y: 1250 }
+  },
+  ask(u, d) {
+    scene('autumn', { hor: 1480, z: 1.03 + 0.04 * u / d, sunX: 80, sunY: 260, noSign: true, dof: 1 }, () => {
+      drawBramble({ x: 360, y: 1440, s: 2.65, face: 'hope', hold: 'bowl', mouth: mouthOf('B', T), blink: blinking(5, T), look: [6, -3] })
+      ctx.save(); ctx.filter = 'blur(5px)'; drawSammy({ x: 1720, y: 1700, s: 2.2, tailOnly: true, tail: 0.8 }); ctx.restore()
+    })
+    return { x: 520, y: 1100 }
+  },
+  nope(u, d) {
+    const tn = wordT('Nope', 'nope'), k = (T - tn) / 0.4, turned = T >= tn
+    scene('autumn', { hor: 1460, z: 1.03, sunX: 100, sunY: 300, noSign: true, dof: 1 }, () => {
+      drawSammy({ x: 480, y: 1640, s: 2.45, f: turned ? 1 : -1, face: turned ? 'snooty' : 'neutral', arms: 'cross', mouth: mouthOf('S', T), tilt: turned ? -0.14 : 0,
+        flick: turned ? Math.sin(clamp(k) * PI) * 1.2 : 0, sq: turned ? 0.07 * Math.sin(clamp(k) * PI * 2) * (1 - clamp(k)) : 0, blink: blinking(6, T) })
+    })
+    return { x: 560, y: 1000 }
+  },
+  others(u, d) {
+    scene('grey', { hor: 1000, z: 1.0, px: -40 + 80 * ease(u / d), noSign: true, dof: 0.25 }, () => {
+      drawBunny({ x: 190, y: 1330, s: 1.4, face: 'sad', hold: 'bowl', blink: blinking(7, T) })
+      CUR_S = 1; CUR_F = 1
+      paint(new Path2D('M 450 1240 L 462 1080 L 650 1080 L 662 1240 Z'), grad(556, 1160, 110, '#7a5a3e'), '#7a5a3e', { lw: 5 })
+      paint(E(556, 1080, 94, 24), grad(556, 1080, 94, '#c8a478'), '#c8a478', { lw: 5, rim: false })
+      drawBird({ x: 545, y: 1072, s: 1.35, face: 'sad', blink: blinking(8, T) })
+      drawBramble({ x: 760, y: 1330, s: 1.45, face: 'sad', hold: 'bowl', blink: blinking(9, T) })
+    })
+    return { x: 540, y: 1100 }
+  },
+  alone(u, d) {
+    scene('grey', { hor: 2350, z: 1 + 0.08 * ease(u / d), treeH: 1700, trees: [-300, 1250], noSign: true, leaves: 16, dof: 0.6 }, () => {
+      CUR_S = 1; CUR_F = 1
+      const trunk = new Path2D('M -40 2000 L -40 -100 L 240 -100 Q 210 900 260 2000 Z')
+      const lg = ctx.createLinearGradient(-40, 0, 260, 0); lg.addColorStop(0, '#7a6656'); lg.addColorStop(0.6, '#5e4a3c'); lg.addColorStop(1, '#3e3028')
+      paint(trunk, lg, '#5e4a3c', { lw: 7 })
+      const br = new Path2D('M 200 1250 Q 600 1270 1100 1230 L 1100 1300 Q 600 1330 200 1350 Z')
+      paint(br, grad(600, 1290, 400, '#5e4a3c'), '#5e4a3c', { lw: 6 })
+      ctx.strokeStyle = '#3e3028'; ctx.lineWidth = 3; for (let k = 0; k < 6; k++) { ctx.beginPath(); ctx.moveTo(20 + k * 35, 200 + k * 80); ctx.quadraticCurveTo(40 + k * 35, 600, 30 + k * 35, 1100 - k * 40); ctx.stroke() }
+      leafShape(900, 1238, 20, 0.3, '#9b7a4a'); leafShape(980, 1232, 16, -0.4, '#8a6a44')
+      drawSammy({ x: 620, y: 1272, s: 1.45, face: 'sad', arms: 'rest', droop: 1, tail: 0.3, blink: blinking(10, T), look: [2, 8], noShadow: true, sit: true })
+    })
+    return { x: 640, y: 900 }
+  },
+  winter(u, d) {
+    const digs = LN('Then winter').words.filter((w) => w.w.startsWith('dug')).map((w) => w.s)
+    const digging = T >= digs[0] - 0.1
+    let sq = 0; for (const dt of digs) { const k = (T - dt) / 0.3; if (k >= 0 && k < 1) sq = 0.07 * Math.sin(k * PI) }
+    scene('snow', { hor: 1060, z: 1 + 0.05 * u / d, noSign: true, signX: 900, dof: 0.3 }, () => {
+      hole(250, 1500, 70); hole(820, 1530, 80)
+      hole(640, 1450, 90)
+      drawSammy({ x: 520, y: 1440, s: 1.2, face: digging ? 'worried' : 'worried', arms: digging ? 'dig' : 'rub', dig: T * 18, lean: digging ? 0.28 : 0, sq, snowCap: true, blink: blinking(11, T), look: [8, 6] })
+      for (const dt of digs) snowPuff(660, 1430, dt)
+    })
+    return { x: 560, y: 1150 }
+  },
+  dug(u, d) {
+    scene('snow', { hor: -260, z: 1.1 - 0.1 * easeOut(u / d), noTrees: true, noSign: true, propScale: 1.2, dof: 0.15 }, () => {
+      for (let k = 0; k < 16; k++) { const x = 90 + hash(k * 5.5) * 900, y = 250 + hash(k * 2.2) * 1500; if (Math.abs(x - 540) < 200 && Math.abs(y - 1150) < 300) continue; hole(x, y, 55 + hash(k) * 30) }
+      hole(620, 1190, 90)
+      drawSammy({ x: 520, y: 1180, s: 0.95, face: 'tired', arms: 'dig', dig: T * 18, lean: 0.25, snowCap: true, look: [6, 8] })
+      snowPuff(640, 1170, LN('and dug').start, 0.8)
+    })
+    return { x: 540, y: 1000 }
+  },
+  where(u, d) {
+    scene('snow', { hor: 1380, z: 1.04, noSign: true, flakes: 70, dof: 1 }, () => {
+      hole(900, 1560, 90)
+      drawSammy({ x: 520, y: 1650, s: 2.5, face: 'shock', arms: 'cheeks', mouth: mouthOf('S', T), snowCap: true, sq: -0.05 * Math.sin(clamp((T - LN('Where').start) / 0.3) * PI), look: [0, 0] })
+    })
+    return { x: 580, y: 1000 }
+  },
+  twist(u, d) {
+    const tr = LN("He'd").end + 0.05, rk = (T - tr) / 0.9
+    const rumble = rk > 0 && rk < 1
+    scene('snow', { hor: 1100, z: 1 + 0.06 * ease(u / d), noSign: true, wind: 60, rim: 'rgba(210,225,255,0.35)', dof: 0.55 }, () => {
+      hole(220, 1480, 70); hole(870, 1500, 75); hole(700, 1250, 50)
+      drawSammy({ x: 520, y: 1430, s: 1.6, face: 'cry', arms: 'rest', droop: 1, tail: 0.2, sit: true, snowCap: true, rumble, sq: rumble ? 0.03 * Math.sin(rk * PI * 6) : 0, look: [2, 10], noShadow: true })
+      CUR_S = 1; CUR_F = 1
+      paint(new Path2D('M 180 1480 Q 300 1380 520 1392 Q 740 1380 860 1480 Z'), grad(520, 1420, 300, '#ffffff'), '#c0cfe6', { lw: 5, rim: false })
+    })
+    return { x: 560, y: 1050 }
+  },
+  bramble(u, d) {
+    const p = u / d, walk = clamp(u / (d * 0.75)), bob = Math.abs(Math.sin(u * 9)) * 12 * (walk < 1 ? 1 : 0)
+    scene('snow', { hor: 1650, z: 1.0 + 0.04 * p, noSign: true, flakes: 60, rim: 'rgba(255,225,160,0.55)', trees: [-200, 120, 980, 1300], dof: 0.45, warm: true, sunX: 900, sunY: -150, fgTop: 'l' }, () => {
+      CUR_S = 1; CUR_F = 1
+      paint(new Path2D('M -200 2100 L -200 1400 Q 200 1300 540 1330 Q 900 1300 1300 1400 L 1300 2100 Z'), grad(540, 1450, 700, '#ffffff'), '#c0cfe6', { lw: 6, rim: false })
+      for (let k = 0; k < 5; k++) { if (k / 5 < walk) { ctx.fillStyle = 'rgba(120,140,190,0.35)'; ctx.fill(E(120 + k * 50, 1362 + (k % 2) * 10, 14, 6)) } }
+      drawBramble({ x: lerp(130, 330, easeOut(walk)), y: 1350 - bob, s: 1.55, face: 'kind', hold: 'berries', reach: 20 * walk, mouth: mouthOf('B', T), blink: blinking(12, T), look: [6, 0] })
+      drawSammy({ x: 820, y: 1370, s: 1.35, f: -1, face: u > d * 0.55 ? 'hope' : 'cry', arms: 'rest', sit: true, snowCap: true, droop: 1, tail: 0.3, noShadow: true, look: [10, 2] })
+    })
+    // warm light breaking through
+    ctx.save(); ctx.globalCompositeOperation = 'screen'; softBlob(900, 300, 700, 700, '#ffd890', 0.35 * ease(p)); ctx.restore()
+    return { x: 540, y: 1100 }
+  },
+  heart(u, d) {
+    const tf = wordT('His tummy', 'full'), happy = T >= tf
+    // face high in the frame (mouth near y 1080) so the caption row at 1400 sits on his tummy, never on his mouth
+    scene('snow', { hor: 1300, z: 1.02 + 0.04 * u / d, noSign: true, flakes: 40, rim: 'rgba(255,220,150,0.6)', dof: 1, warm: true, sunX: 950, sunY: -150, fgTop: 'l' }, () => {
+      drawBramble({ x: 110, y: 1440, s: 1.7, face: happy ? 'happyc' : 'kind', hold: 'berries', blink: blinking(13, T) })
+      drawSammy({ x: 690, y: 1560, s: 2.5, f: -1, face: happy ? 'joy' : 'cry', arms: 'eat', chew: true, snowCap: true, blush: true, tail: 1, look: [6, 2], blink: false })
+    })
+    ctx.save(); ctx.globalCompositeOperation = 'screen'; softBlob(800, 250, 900, 900, '#ffd890', 0.45); ctx.restore()
+    if (happy) for (let k = 0; k < 6; k++) { const hk = ((T - tf) * 0.6 + k / 6) % 1; heart(660 + Math.sin(k * 2.3 + T * 2) * 190, 560 - hk * 480, 22 + k * 3, Math.sin(hk * PI)) }
+    return { x: 640, y: 1000 }
+  },
+  moral(u, d) {
+    scene('spring', { hor: 1130, z: 1.06 - 0.06 * easeOut(u / d), sunX: 540, sunY: 560, bflyY: 1050, dof: 0.3 }, () => {
+      nutPile(560, 1600, 420, 150, 3)
+      drawBunny({ x: 230, y: 1490, s: 0.95, face: 'happyc', hold: 'acorn' })
+      drawFrog({ x: 400, y: 1640, s: 0.8, face: 'happy', acorn: true })
+      drawSammy({ x: 560, y: 1470, s: 1.1, f: -1, face: 'joy', arms: 'give', tail: 1.3, sq: 0.03 * Math.sin(T * 7) })
+      drawBramble({ x: 820, y: 1500, s: 1.0, face: 'joy', hold: 'acorns' })
+      drawBird({ x: 760 + Math.sin(T * 1.3) * 40, y: 1130 + Math.sin(T * 3) * 20, s: 0.8, f: -1, face: 'happyc', fly: true })
+    })
+    return { x: 540, y: 1200 }
+  },
+}
+const ROLL = { hook: -0.035, pile: 0.03, mine: 0.05, hide: -0.03, frog: 0.035, ask: -0.045, nope: -0.05, others: 0.025, alone: 0.045,
+  winter: -0.03, dug: 0.07, where: 0.085, twist: -0.035, bramble: 0.03, heart: -0.04, moral: 0.012 }
+const PUNCHES = () => {
+  const w = tMine()
+  return [[w[0].s, 0.05], [w[1].s, 0.05], [w[3].s, 0.05], [LN('Hey').start, 0.12], [wordT('Nope', 'nope'), 0.12], [LN('Where').start, 0.12],
+    [wordT('His tummy', 'full'), 0.08]]
+}
+
+// ============================================================ captions & moral card
+const FONT = '"Arial Rounded MT Bold", "Avenir Next", "Helvetica Neue", sans-serif'
+// caption row: 1400 by default; if that would sit on a face (eyes to chin), the nearest free row instead
+function capY(total, size) {
+  const hit = (y) => FACES.some(([a, b, c, d]) => a < W / 2 + total / 2 + 30 && c > W / 2 - total / 2 - 30 && b < y + size * 0.75 && d > y - size * 0.75)
+  for (const y of [1400, 1530, 1650, 1270, 1150]) if (!hit(y)) return y
+  return 1400
+}
+function captions(t) {
+  for (const L of LINES) {
+    if (L.moral || t < L.start - 0.05 || t > L.end + 0.15) continue
+    const cur = TL.shots.find((sh) => t >= sh.start && t < sh.end); if (cur && L.start < cur.start - 0.01 && t >= cur.start) continue
+    const ch = L.chunks.find((c) => t >= c.s - 0.05 && t < c.e) || (t >= L.end ? L.chunks[L.chunks.length - 1] : null)
+    if (!ch) continue
+    let size = 96; ctx.font = `900 ${size}px ${FONT}`
+    const words = ch.words.map((w) => w.w)
+    let total = ctx.measureText(words.join(' ')).width
+    if (total > W - 200) { size = Math.floor(size * (W - 200) / total); ctx.font = `900 ${size}px ${FONT}`; total = ctx.measureText(words.join(' ')).width }
+    const k = ch.s < 0.05 ? 1 : clamp((t - ch.s) / 0.14), sc = 0.7 + 0.3 * easeBack(k)
+    const cy = capY(total, size)
+    ctx.save(); ctx.translate(W / 2, cy); ctx.scale(sc, sc)
+    ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'
+    let x = -total / 2; const sp = ctx.measureText(' ').width
+    for (const w of ch.words) {
+      const ww = ctx.measureText(w.w).width
+      ctx.fillStyle = 'rgba(20,10,20,0.35)'; ctx.fillText(w.w, x + 4, 8)
+      ctx.strokeStyle = '#24130c'; ctx.lineWidth = size * 0.22; ctx.strokeText(w.w, x, 0)
+      ctx.fillStyle = w.key ? '#ffd33d' : '#ffffff'; ctx.fillText(w.w, x, 0)
+      x += ww + sp
+    }
+    ctx.restore()
+  }
+}
+function moralCard(t, t0) {
+  const k = clamp((t - t0) / 0.5), drop = (1 - easeBack(k)) * -160
+  ctx.save(); ctx.globalAlpha = clamp(k * 1.6)
+  ctx.translate(W / 2, 800 + drop); ctx.rotate(Math.sin(t * 1.8) * 0.018)
+  CUR_S = 1; CUR_F = 1
+  // ropes
+  ctx.strokeStyle = '#7a5a3a'; ctx.lineWidth = 10
+  for (const x of [-330, 330]) { ctx.beginPath(); ctx.moveTo(x, -170); ctx.lineTo(x * 1.05, -1100); ctx.stroke() }
+  const board = new Path2D(); board.roundRect(-460, -180, 920, 360, 46)
+  const g = ctx.createLinearGradient(0, -180, 0, 180); g.addColorStop(0, '#d9a066'); g.addColorStop(1, '#9c6236')
+  ctx.fillStyle = 'rgba(30,15,10,0.35)'; ctx.fill(new Path2D('M -450 -150 L 470 -150 L 470 200 L -450 200 Z'))
+  paint(board, g, '#9c6236', { lw: 9, oc: '#4a2a14' })
+  ctx.save(); ctx.clip(board); ctx.strokeStyle = 'rgba(90,50,25,0.35)'; ctx.lineWidth = 4
+  for (let k2 = 0; k2 < 8; k2++) { ctx.beginPath(); const y = -150 + k2 * 42; ctx.moveTo(-460, y); for (let x = -460; x <= 460; x += 60) ctx.lineTo(x, y + Math.sin(x * 0.02 + k2) * 6); ctx.stroke() }
+  ctx.restore()
+  for (const [x, y] of [[-410, -130], [410, -130], [-410, 130], [410, 130]]) { ctx.fillStyle = '#5a3a22'; ctx.beginPath(); ctx.arc(x, y, 10, 0, TAU); ctx.fill() }
+  // leafy sprigs + daisy
+  for (const [x, y, a] of [[-440, -170, -0.6], [-400, -195, -0.2], [440, 160, 2.6], [400, 190, 3.0]]) leafShape(x, y, 40, a, '#7fbf4f')
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'
+  const rows = [[['Share,', 1], ['and', 0], ["you're", 0]], [['never', 0], ['alone.', 1]]]
+  rows.forEach((row, ri) => {
+    ctx.font = `900 108px ${FONT}`
+    const words = row.map((r) => r[0]), sp = ctx.measureText(' ').width
+    const tot = ctx.measureText(words.join(' ')).width
+    let x = -tot / 2; const y = -62 + ri * 128
+    ctx.textAlign = 'left'
+    for (const [w, key] of row) {
+      ctx.strokeStyle = '#3a1e0e'; ctx.lineWidth = 22; ctx.strokeText(w, x, y)
+      ctx.fillStyle = key ? '#ffd33d' : '#fff8e8'; ctx.fillText(w, x, y)
+      x += ctx.measureText(w).width + sp
+    }
+  })
+  ctx.restore()
+  for (let s = 0; s < 16; s++) {
+    const a = hash(s * 3.3) * TAU, r = 520 + hash(s) * 120, ph = (t * 0.25 + hash(s * 5)) % 1
+    sparkle(W / 2 + Math.cos(a) * r * 0.95, 800 + Math.sin(a) * 300 - ph * 120, 14 + 16 * hash(s * 7), k * Math.sin(ph * PI))
+  }
+}
+
+// ============================================================ render
+window.render = function (t) {
+  T = t
+  const shot = TL.shots.find((s) => t >= s.start && t < s.end) || TL.shots[TL.shots.length - 1]
+  const u = t - shot.start, d = shot.end - shot.start
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H)
+  // punch-in and shake: rendered offscreen-free, by pre-computing the focus from the previous call
+  let punch = 1
+  for (const [pt, amt] of PUNCHES()) if (pt >= shot.start && pt < shot.end && t >= pt) punch += amt * easeOut((t - pt) / 0.15)
+  let sx = 0, sy = 0
+  const tw = SHOT('twist').start, sk = (t - tw) / 0.8
+  if (sk >= 0 && sk < 1) { sx = Math.sin(t * 70) * 14 * (1 - sk); sy = Math.cos(t * 55) * 10 * (1 - sk); punch *= 1.03 }
+  const th = LN('Hey').start, hk = (t - th) / 0.35
+  if (hk >= 0 && hk < 1) { sx += Math.sin(t * 80) * 8 * (1 - hk); punch *= 1.02 }
+  const focus = SH[shot.n].focus || { x: 540, y: 1000 }
+  FACES = []
+  ctx.save()
+  // camera roll (a slight Dutch angle that drifts during the shot)
+  const roll = (ROLL[shot.n] || 0) * (0.7 + 0.3 * ease(u / d))
+  ctx.translate(W / 2, H / 2); ctx.rotate(roll); ctx.translate(-W / 2, -H / 2)
+  ctx.translate(focus.x + sx, focus.y + sy); ctx.scale(punch, punch); ctx.translate(-focus.x, -focus.y)
+  const f = SH[shot.n](u, d); SH[shot.n].focus = f
+  ctx.restore()
+  // grade, glow, vignette
+  const P = PAL[shot.n === 'others' || shot.n === 'alone' ? 'grey' : ['winter', 'dug', 'where', 'twist', 'bramble', 'heart'].includes(shot.n) ? 'snow' : shot.n === 'moral' ? 'spring' : 'autumn']
+  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = P.gradeA * 2; ctx.fillStyle = P.grade; ctx.fillRect(0, 0, W, H); ctx.restore()
+  if (shot.n === 'twist') { ctx.fillStyle = 'rgba(40,60,110,0.16)'; ctx.fillRect(0, 0, W, H) }
+  const vg = ctx.createRadialGradient(W / 2, 900, 420, W / 2, 960, 1300)
+  vg.addColorStop(0, 'rgba(25,12,30,0)'); vg.addColorStop(1, 'rgba(25,12,30,0.55)')
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H)
+  // moral
+  const moralL = LINES.find((l) => l.moral), mt0 = SHOT('moral').start + 0.05
+  if (t >= mt0) {
+    const b = 6 * clamp((t - mt0) / 0.5)
+    octx.clearRect(0, 0, W, H); octx.drawImage(cv, 0, 0)
+    ctx.filter = `blur(${b}px)`; ctx.drawImage(OFF, 0, 0); ctx.filter = 'none'
+    ctx.fillStyle = `rgba(30,15,20,${0.12 * clamp((t - mt0) / 0.5)})`; ctx.fillRect(0, 0, W, H)
+    moralCard(t, mt0)
+  }
+  captions(t)
+  // paper grain
+  ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.16
+  const gi = Math.floor(t * 30) % 3, ox = Math.floor(hash(Math.floor(t * 30)) * 40)
+  ctx.drawImage(GRAIN[gi], -ox, -ox, W + 80, H + 80); ctx.restore()
+}
+window.render(0)
+</script>
+</body></html>
