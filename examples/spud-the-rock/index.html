@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Spud the Rock</title>
+<style>
+  html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #111; }
+  canvas { display: block; }
+  #cap {
+    position: absolute; left: 90px; right: 90px; top: 1210px; text-align: center;
+    font-family: 'Arial Rounded MT Bold', 'Helvetica Rounded', 'Arial Black', sans-serif;
+    font-size: 100px; line-height: 1.1; color: #fff; letter-spacing: 1px;
+    -webkit-text-stroke: 20px #000; paint-order: stroke fill;
+    filter: drop-shadow(0 10px 0 rgba(0,0,0,.45));
+    transform-origin: 50% 60%;
+  }
+  #cap .k { color: #FFD43A; }
+</style>
+<script src="timeline.js"></script>
+<script type="importmap">
+{ "imports": { "three": "./node_modules/three/build/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="cap"></div>
+<script type="module" src="./scene.js"></script>
+</body>
+</html>
