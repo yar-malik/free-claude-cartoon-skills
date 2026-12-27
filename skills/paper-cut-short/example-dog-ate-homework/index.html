@@ -1,0 +1,237 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script><script src="paper.js"></script>
+<script>
+const g = document.getElementById('c').getContext('2d'), TL = window.TL, LN = Object.fromEntries(TL.lines.map((l) => [l.id, l]))
+const { mix, ease, back, key, clamp, piece, at, cutout, wob, rect, oval, smooth, poly, limb } = P, PI = Math.PI
+// ---------- cast ----------
+const MILO = { hair: 'mop', hairColor: '#2E1D17', skin: '#F2BC8D', top: '#F2B632', topPrint: P.stripes('#E2703A', 54, 27, PI / 2), bottom: '#3E6DB5', shorts: 1, socks: '#FFF8E8', shoes: '#C8503C', bag: '#C8503C' }
+const HOME = { ...MILO, bag: null }
+const PLUM = { adult: 1, skirt: 1, hair: 'bun', hairColor: '#8A3B22', skin: '#EBB58C', top: '#7A4E8C', topPrint: P.dots('rgba(255,255,255,.5)', 44, 6), bottom: '#2F5F8A', collar: '#FFF3DC', shoes: '#5A2A3A', glasses: '#C8302C' }
+const HEAD = { adult: 1, hair: 'bald', skin: '#D99A6C', top: '#FFF3DC', jacket: '#3F6E4A', tie: '#C8503C', bottom: '#4A3A30', moustache: '#5B4636', belly: 1.2 }
+const tape = (g, x, y, r, w = 74) => at(g, x, y, { rot: r }, () => piece(g, rect(-w / 2, -14, w, 28, 2, 3, 3), '#F6E08A', { lift: .4, ink: 2.5, edge: 2 }))
+const fakeEar = (g, s, x, y, r = 0) => at(g, x, y, { rot: r }, () => { piece(g, smooth([[-s * 22, -18], [s * 34, -14], [s * 70, 60], [s * 54, 146], [s * 12, 142], [-s * 6, 60]]), '#8A5230', { lift: .9 }); tape(g, s * 6, -8, s * .25) })
+const GRAN = { adult: 1, skirt: 1, hair: 'bun', hairColor: '#E6E0DA', skin: '#F0C3A0', top: '#3E8F86', collar: '#FFF3DC', bottom: '#B84A62', shoes: '#6A4A3A', glasses: '#6A4A8C',
+  hat: (g) => { fakeEar(g, -1, -118, -96, .12); fakeEar(g, 1, 118, -96, -.12); piece(g, oval(0, 40, 27, 20, 3), '#2A1A12', { lift: .6 }); g.fillStyle = 'rgba(255,255,255,.8)'; g.beginPath(); g.ellipse(-9, 33, 8, 5, -.4, 0, 7); g.fill() },
+  extra: (g, { shY }) => {} }
+const CAT = { color: '#8E97A6', belly: '#E9E6E0', ear: 'point', tail: 'thin', collar: '#C8503C', stripes: P.stripes('rgba(60,66,84,.22)', 60, 22, PI / 2) }
+const DOG = { color: '#FFFDF2', belly: '#FFFFFF', snout: '#FFFFFF', ear: 'floppy', earColor: '#F2C53D', tail: 'curl', collar: '#D9402F', patch: '#F3A25A', stripes: P.lines('#7FA9D8', 30) }
+const headSpace = (g, tilt, draw) => { g.save(); g.translate(0, -236); g.rotate(tilt); g.translate(0, -78); draw(g); g.restore() }
+const dog = (g, q = {}) => { P.animal(g, DOG, q); g.save(); if (q.squash) g.scale(1 / Math.sqrt(q.squash), q.squash); g.rotate(q.lean ?? 0); headSpace(g, q.tilt ?? 0, () => { tape(g, -92, -86, -.5); tape(g, 92, -86, .5) }); if (!q.mid) tape(g, -66, -120, .9, 64); g.restore() }
+const actor = (g, x, y, o, draw, c) => at(g, x, y, o, () => cutout(g, draw, c))
+// ---------- helpers ----------
+let NOW = 0
+const talking = (id) => { const l = LN[id], k = Math.floor((NOW - l.start) * 12); return NOW >= l.start && k < l.loud.length ? l.loud[k] : null }
+const say = (id, f) => { const o = talking(id); return o == null ? f : { ...f, mouth: 'talk', open: Math.min(1, o * 1.15) } }
+const chalk = (g, s, x, y, size, o = {}) => P.text(g, s, x, y, { size, font: '"Chalkboard SE", "Marker Felt", "Arial Rounded MT Bold", Arial', weight: 700, color: '#FFFBEA', ...o })
+// a sheet with clean, round, tooth-edged bites out of it: walk out from (cx, cy) until the paper or a bite ends it. bites = [[x, y, r]]
+const bitten = (w, h, bites, cx = 0, cy = h * .3) => {
+  const pts = [], N = 720, tooth = (x, y, [bx, by, r]) => r * (1 - .1 * Math.abs(Math.cos(Math.atan2(y - by, x - bx) * 4.5)))
+  for (let i = 0; i < N; i++) { const a = i / N * PI * 2, c = Math.cos(a), q = Math.sin(a); let d = Math.min(c ? ((c > 0 ? w / 2 : -w / 2) - cx) / c : 1e9, q ? ((q > 0 ? h / 2 : -h / 2) - cy) / q : 1e9)
+    for (let e = 0; e < d; e += 1.5) if (bites.some((b) => Math.hypot(cx + c * e - b[0], cy + q * e - b[1]) < tooth(cx + c * e, cy + q * e, b))) { d = e; break }
+    pts.push([cx + c * d, cy + q * d]) }
+  return poly(pts) }
+const chewed = (g, x, y, w, h, rot, bites, draw, s = 1, c) => at(g, x, y, { rot, s }, () => piece(g, bitten(w, h, bites, ...(c ?? [])), '#FFFDF4', { lift: 1.2, print: (q) => { P.lines('#A9C2DD', 26)(q); draw?.(q) } }))
+// the A+ and the three bites the dog takes: the same sheet in shot 13 and in Miss Plum's hand in shot 14
+const AW = 290, AH = 220, BITES = [[-86, -112, 74], [86, -112, 74], [0, -114, 70]]
+const aSheet = (g, x, y, rot, n, s = 1) => chewed(g, x, y, AW, AH, rot, BITES.slice(0, n), (q) => { q.fillStyle = 'rgba(220,70,60,.6)'; q.fillRect(-AW / 2 + 40, -AH, 3, AH * 2); at(q, 0, 38, () => aplus(q, .86)) }, s, [0, 70])
+const aplus = (q, s = 1) => { P.text(q, 'A+', 0, 6, { size: 150 * s, color: '#D92B23', rot: -.08, font: '"Marker Felt", "Arial Rounded MT Bold"' }) }
+const chew1 = [[90, -105, 74], [98, 14, 42]]
+const lead = (g, pts, c = '#C8302C') => { g.save(); g.lineCap = 'round'; for (const [w, k] of [[13, P.shade(c, -.5)], [7, c]]) { g.strokeStyle = k; g.lineWidth = w; g.stroke(smooth(pts, false)) } g.restore() }
+const collar = (g, x, y, r = 0) => at(g, x, y, { rot: r }, () => { g.save(); g.lineWidth = 32; g.strokeStyle = '#4E1512'; g.beginPath(); g.ellipse(0, 0, 58, 28, 0, 0, 7); g.stroke(); g.lineWidth = 23; g.strokeStyle = '#D9402F'; g.stroke(); g.restore(); piece(g, oval(0, 44, 19), '#F4C63B', { lift: .5 }) })
+// ---------- sets ----------
+const plant = (g, x, y, s = 1) => at(g, x, y, { s }, () => { for (let i = -2; i < 3; i++) piece(g, limb(0, -90, i * 52, -250 + Math.abs(i) * 42, 14, 24, i * 12), i % 2 ? '#5FA04E' : '#478A45', { lift: .8 }); piece(g, poly([[-62, -110], [62, -110], [44, 4], [-44, 4]]), '#C8683C') })
+const clock = (g, x, y, r, h = 1) => at(g, x, y, () => { piece(g, oval(0, 0, r), '#C8503C', { lift: 1.3 }); piece(g, oval(0, 0, r * .8), '#FFFDF4', { lift: 0 }); g.strokeStyle = P.INK; g.lineCap = 'round'; g.lineWidth = 8; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -r * .55); g.moveTo(0, 0); g.lineTo(Math.cos(h) * r * .4, Math.sin(h) * r * .4); g.stroke() })
+const globe = (g, x, y, s = 1) => at(g, x, y, { s }, () => { piece(g, rect(-44, -18, 88, 20, 8), '#8A5A36'); piece(g, rect(-8, -50, 16, 40, 3), '#8A5A36'); piece(g, oval(0, -112, 68), '#5AA5D8', { print: (q) => { q.fillStyle = '#6DB35B'; for (const [a, b, c, d] of [[-30, -130, 34, 26], [34, -96, 26, 34], [-14, -72, 24, 14]]) { q.beginPath(); q.ellipse(a, b, c, d, .4, 0, 7); q.fill() } } }) })
+const bunting = (g, y) => { const L = 'ABCDEFGHIJKLM', C = ['#C8503C', '#F2B632', '#3E8F86', '#7A4E8C']; for (let i = 0; i < 13; i++) { const x = -660 + i * 110; piece(g, poly([[x - 48, y], [x + 48, y], [x + 40, y + 78], [x, y + 104], [x - 40, y + 78]]), C[i % 4], { lift: .9 }); P.text(g, L[i], x, y + 44, { size: 50, color: '#FFF8E6' }) } }
+const hwText = (g, k = 0) => { chalk(g, 'HOMEWORK:', 0, -118, 74, { color: '#FFE27A' }); chalk(g, 'make something', 0, -28, 72); chalk(g, 'out of PAPER', 0, 62, 78)
+  if (k > 0) { g.save(); g.strokeStyle = '#FFE27A'; g.lineWidth = 11; g.lineCap = 'round'; g.beginPath(); g.moveTo(14, 112); g.lineTo(14 + 250 * k, 106); g.stroke(); g.restore() } }
+const FAR = 9, MID = 5                                            // background blur: far wall, middle row. The actors (z 0) are the only sharp thing
+const near = (draw) => ({ screen: 1, blur: 13, draw })             // big soft things right at the lens, in the bottom corners (frame pixels)
+const books = (g, x, y, r = 0) => at(g, x, y, { rot: r, s: 1.5 }, () => { piece(g, rect(-150, -20, 300, 74, 6), '#C8503C'); piece(g, rect(-132, -86, 264, 66, 6), '#F2B632'); piece(g, rect(-146, -146, 250, 60, 6), '#3E6DB5') })
+const pot = (g, x, y, T) => at(g, x, y, { rot: Math.sin(T) * .01, s: 1.45 }, () => { for (const [x, r, c] of [[-40, -.2, '#F2B632'], [0, .04, '#C8503C'], [42, .22, '#3E6DB5']]) at(g, x, -60, { rot: r }, () => { piece(g, rect(-15, -130, 30, 150, 3), c); piece(g, poly([[-15, -128], [15, -128], [0, -172]]), '#F6DDB0') }); piece(g, rect(-85, -80, 170, 220, 14), '#3E8F86') })
+const BLUE = '#A9D3E0'
+const classWall = (g, k) => { P.wall(g, BLUE, P.dots('rgba(255,255,255,.35)', 90, 9)); P.skirting(g, 250, '#FFF3DA'); bunting(g, -1010)
+  clock(g, -510, -650, 62); P.window(g, -430, -130, 330, 380, { curtain: '#F2B632' })
+  P.shelf(g, 440, -120, 330, 5); globe(g, 420, -250 + 30, .01); P.frame(g, 90, -210, 180, 150, '#C8503C', (q) => { P.sun(q, 30, -20, 26); P.hill(q, 0, 70, 90, 80, '#7DB65A') }, -.03); globe(g, 420, 60, 1.05); piece(g, rect(280, 60, 330, 26, 4), '#9B6236', { lift: 1.3 }) }
+const classLayers = (T, mid, o = {}) => [
+  { z: 260, blur: FAR, draw: (g) => classWall(g, o.k) },
+  { z: 260, blur: o.k === -1 ? FAR : o.board ?? 4, draw: (g) => P.board(g, 30, -610, 820, 400, { draw: (g) => { if (o.k !== -1) hwText(g, o.k) } }) },
+  { z: 130, blur: MID, draw: (g) => { P.floor(g, 300, '#B97F48'); P.desk(g, -400, 250, 300, 150); P.desk(g, 430, 250, 300, 150, '#A8672F'); piece(g, rect(-470, 205, 110, 32, 3), '#3E8F86'); piece(g, rect(-460, 178, 96, 30, 3), '#F2B632'); piece(g, oval(420, 206, 32, 30, 3), '#D9402F'); piece(g, limb(420, 178, 430, 158, 4, 4), '#5A3A20', { lift: .2 }) } },
+  { z: 0, draw: mid },
+  near((g) => { books(g, -400, 0, .03); pot(g, 420, 0, T) }),
+]
+const armchair = (g, x, y) => at(g, x, y, () => { piece(g, rect(-190, -440, 380, 400, 70), '#D9A03A', { print: P.dots('rgba(150,80,10,.25)', 50, 7) }); piece(g, rect(-230, -230, 100, 230, 44), '#C98E2C'); piece(g, rect(130, -230, 100, 230, 44), '#C98E2C') })
+const homeWall = (g, night, T) => { P.wall(g, night ? '#5A6FA8' : '#E58F70', P.stripes(night ? 'rgba(255,255,255,.07)' : 'rgba(255,240,210,.2)', 120, 60)); P.skirting(g, 250, '#FFF3DA')
+  P.window(g, -330, -470, 400, 470, { curtain: '#3E8F86', sky: night ? '#26315E' : '#F9C27A', view: (q) => { night ? (piece(q, oval(80, -110, 48), '#FFF0B0'), [[-120, -160], [-60, -60], [150, 10], [-140, 60]].forEach(([x, y]) => piece(q, oval(x, y, 8), '#FFF0B0', { lift: 0, ink: 0 }))) : (P.sun(q, 70, -40, 44, '#FF9A4E'), P.cloud(q, -80, -130, .5)); P.hill(q, 0, 235, 360, 180, night ? '#2F4F55' : '#6FA860') } })
+  P.shelf(g, 330, -560, 440, 3); P.shelf(g, 330, -330, 440, 9); P.frame(g, 230, -850, 190, 170, '#8A5A36', (q) => { piece(q, oval(0, 10, 46), '#F2BC8D'); piece(q, oval(0, -34, 50, 24), '#2E1D17') }, .03); P.frame(g, 460, -840, 150, 190, '#3E8F86', (q) => P.house(q, 0, 80, .45), -.03); clock(g, 10, -830, 60, 2); P.frame(g, 40, -480, 130, 150, '#F2B632', (q) => P.tree(q, 0, 70, .26)) ; plant(g, 80, 240, 1) }
+const homeLayers = (T, mid, o = {}) => [
+  { z: 260, blur: FAR, draw: (g) => homeWall(g, o.night, T) },
+  { z: 130, blur: MID, draw: (g) => { P.floor(g, 300, '#8F5534'); piece(g, oval(0, 560, 640, 190, 4), '#3E6DB5', { print: P.dots('rgba(255,255,255,.4)', 80, 14) }); if (!o.nochair) armchair(g, 330, 400) } },
+  { z: 0, draw: mid },
+  near((g) => { if (o.night) P.at(g, 415, -1980, { s: 2 }, () => P.lamp(g, 0, 0, 70, '#F2B632', Math.sin(T * 1.4) * .03)); at(g, -450, 170, () => plant(g, 0, 0, 1.7)); piece(g, oval(450, 40, 190, 170), '#F2B632', { print: P.stripes('#C8503C', 110, 54, .5) }) }),
+]
+// ---------- shots: (T, u 0..1, a = age in seconds) ----------
+const S = {}
+S[1] = (T, u, a) => {
+  P.stage(g, { x: 0, y: mix(26, 12, u), zoom: mix(2.2, 2.42, ease(u)), rot: -.025 }, classLayers(T, (g) =>
+    actor(g, -48, 390, { rot: wob(T, 1) }, (g) => P.person(g, MILO, { front: 1, armL: [58, 95], armR: [58, 78 + Math.sin(T * 14) * 5], squash: key(a, [[0, 1.05], [.2, .97], [.35, 1]]), tilt: -.05 + wob(T, 4, .03), hold: (g) => chewed(g, 6, -52, 180, 210, .12 + wob(T, 8, .05), chew1, (q) => P.text(q, 'by Milo', -12, -34, { size: 32, color: '#3E6DB5', rot: -.08, font: '"Marker Felt"' })),
+      face: say('L1', { look: a < 1 ? [.05, 0] : [-.85, -.35], eyes: 'wide', brow: .85, browUp: .4, mouth: 'teeth', sweat: T + .01 }) })), { k: -1 }))
+  P.light(g, { x: 250, y: 500, shafts: .5 })
+}
+S[2] = (T, u, a) => {
+  const h = key(a, [[0, 0], [.12, -26], [.28, 0], [1.85, 0], [1.95, -20], [2.1, 0]])
+  P.stage(g, { x: mix(-15, 15, u), y: mix(-58, -50, u), zoom: mix(1.52, 1.6, u) }, classLayers(T, (g) => {
+    actor(g, 155, 420 + h, { rot: wob(T, 1) }, (g) => P.person(g, PLUM, { front: 1, armL: [30, 120 + Math.sin(T * 9) * 6], armR: [30, 120 + Math.sin(T * 9) * 6], lean: -.05, tilt: -.05 + Math.sin(T * 5) * .03, face: say('L2', { look: [-.9, .45], brow: .3, browUp: .7, eyes: a > 1.95 ? 'open' : ['open', 'open'], mouth: 'grin' }) }))
+    actor(g, -172, 430, { rot: wob(T, 2) + (a > 1.95 ? .02 * Math.sin(T * 40) : 0) }, (g) => P.person(g, MILO, { armL: [22, 14], armR: [24, 12], squash: key(a, [[1.8, 1], [1.95, .9], [2.1, 1.03], [2.25, 1]]), face: a < 1.9 ? { look: [.85, -.5], brow: .7, eyes: 'open', mouth: a < .6 ? 'smile' : 'wobble' } : { look: [0, 0], brow: 1, browUp: .6, eyes: 'wide', mouth: 'teeth', sweat: T + .01 } }))
+  }))
+  P.light(g, { x: 250, y: 520, shafts: .5 })
+}
+S[3] = (T, u, a) => {
+  const stop = 1.72, w = Math.min(a, stop), X = -170 + w * 95, moving = a < stop
+  P.stage(g, { x: mix(-190, -95, u), y: mix(-112, -100, u), zoom: mix(1.6, 1.7, u) }, [
+    { z: 900, blur: 10, draw: (g) => { P.wall(g, '#8FD0E6'); P.sun(g, 400, -900, 130, '#FFD34E', T); P.cloud(g, -500 + T * 30, -980, 1.5); P.cloud(g, 300 - T * 20, -560, 1.1); P.cloud(g, 900 - T * 40, -760, 1.3); for (const [x, y] of [[-150, -760], [-50, -800], [40, -740]]) { g.strokeStyle = '#40536A'; g.lineWidth = 9; g.lineCap = 'round'; g.beginPath(); g.arc(x - 20, y, 22, PI * 1.1, PI * 1.9); g.arc(x + 22, y, 22, PI * 1.1, PI * 1.9); g.stroke() } } },
+    { z: 600, blur: 10, draw: (g) => { P.hill(g, -500, 420, 900, 620, '#A9CF7A'); P.hill(g, 600, 420, 900, 480, '#93C267', 3) } },
+    { z: 330, blur: 9, draw: (g) => { P.house(g, -430, 300, 1.9, '#F4C97F', '#C8503C'); P.house(g, 60, 300, 1.75, '#EFA08A', '#3E6DB5', 4); P.house(g, 540, 300, 2, '#BFD9C6', '#7A4E8C', 7) } },
+    { z: 120, blur: 5, draw: (g) => { P.floor(g, 300, '#7FB85C', { print: () => {} }); P.tree(g, 440, 350, 1.25, '#5FA04E', T); piece(g, rect(-1400, 322, 2800, 230, 4, 3), '#D8C6A4', { print: P.stripes('rgba(90,60,30,.25)', 190, 5) }); for (let i = -7; i < 3; i++) piece(g, poly([[i * 74 - 26, 310], [i * 74 - 26, 190], [i * 74, 162], [i * 74 + 26, 190], [i * 74 + 26, 310]]), '#FFF6E5', { lift: .8 }) } },
+    { z: 0, draw: (g) => { const hop = moving ? Math.abs(Math.sin(T * 9)) * 10 : 0, cx = X - 262 + (moving ? 0 : Math.min(26, (a - stop) * 160))
+        actor(g, X, 335, { rot: wob(T, 2) }, (g) => { P.person(g, MILO, { walk: moving ? T * 1.7 : undefined, armL: [44, 18], armR: moving ? [20 + Math.sin(T * 9) * 20, 30] : [50, 60], lean: moving ? .06 : 0, squash: moving ? 1 : key(a, [[stop, .94], [stop + .15, 1.03], [stop + .3, 1]]), face: moving ? { look: [.8, -.1], brow: .5, eyes: 'open', mouth: 'wobble' } : { look: [0, .05], brow: .75, browUp: .3, eyes: 'half', mouth: 'flat' } }) 
+          lead(g, [[-168, -152], [-205, -60], [-232, -44], [cx - X + 46, -28 - hop]]); piece(g, oval(-168, -154, 27, 25, 2), MILO.skin, { lift: .6 }); collar(g, cx - X, -26 - hop, -.1) }) } },
+    near((g) => { P.bush(g, -400, 60, 2); P.bush(g, 60, 110, 1.6, '#3F7D3B', 7); P.bush(g, 430, 60, 1.9, '#3F7D3B', 4) }),
+  ])
+  P.light(g, { x: 830, y: 260 })
+}
+S[4] = (T, u, a) => {
+  const c = LN.L5.start - TLs(4).start, cu = a >= c - .1, b = a - c, fall = clamp((b - .45) / .5)
+  const cat = (g) => { P.animal(g, CAT, { wag: Math.sin(T * 3) * .5, squash: cu ? 1 : key(a, [[.45, .8], [.6, 1.08], [.75, 1]]), face: say('L5', { look: cu && b > .95 ? [0, 0] : cu ? [0, .1] : [-.7, -.3], eyes: cu && b > 1 && b < 1.12 ? 'closed' : 'half', brow: -.35, mouth: 'flat' }) })
+    headSpace(g, 0, (g) => { fakeEar(g, -1, -112, -92, .1); if (fall <= 0) fakeEar(g, 1, 112, -92, -.1 + (b > .2 && cu ? wob(T, 5, .2) : 0)) }) }
+  const box = (g) => { piece(g, rect(-150, 0, 300, 130, 8, 4), '#C98F58', { print: P.stripes('rgba(80,40,10,.12)', 60) }); piece(g, rect(-160, -16, 320, 34, 6, 7), '#DDA56C') }
+  const cam = cu ? { x: 125, y: mix(24, 44, ease(b)), zoom: 2.28 + b * .08, rot: .02 } : { x: mix(-30, -10, a), y: -26, zoom: 1.53 + a * .06 }
+  P.stage(g, cam, homeLayers(T, (g) => {
+    actor(g, -180, 450, { rot: wob(T, 1) }, (g) => P.person(g, HOME, { front: 1, armL: [40, 40], armR: [72, 30 + Math.sin(T * 10) * 8], tilt: .05, face: { look: cu ? [.9, .1] : [0, 0], eyes: 'happy', brow: .3, mouth: 'grin' } }))
+    actor(g, 140, 355, { rot: wob(T, 2) }, (g) => { box(g); cat(g) })
+    if (fall > 0) actor(g, 140 + 112 + fall * 40, -52 + fall * fall * 420, { rot: -.1 + fall * 1.9 }, (g) => fakeEar(g, 1, 0, 0), { border: 6 })
+  }, { nochair: 1 }))
+  P.light(g, { x: 270, y: 500, tint: '#FFB98A', amount: .35, shafts: .4 })
+}
+S[5] = (T, u, a) => {
+  const w = LN.L7.start - TLs(5).start, b = a - w, pop = back((a - .35) / .3), hop = b > 0 && b < .3 ? -30 * Math.sin(b / .3 * PI) : 0, cu = b > -.08
+  P.stage(g, cu ? { x: 72, y: mix(-62, -48, clamp(b)), zoom: 2.07 + b * .09, rot: -.02 } : { x: mix(-15, -25, a), y: -46, zoom: 1.52 + a * .05 }, homeLayers(T, (g) => {
+    actor(g, 125 + (1 - pop) * 800, 440 + hop, { rot: wob(T, 2) + (1 - pop) * .25 }, (g) => { P.person(g, GRAN, { front: 1, armL: [26, 118 + (b > 0 ? Math.sin(T * 16) * 8 : 0)], armR: [26, 118 - (b > 0 ? Math.sin(T * 16) * 8 : 0)], tilt: b > .8 ? .1 : 0, face: say('L7', { look: [0, b > .8 ? 0 : .05], eyes: b > .85 && b < 1.02 ? ['open', 'closed'] : 'open', brow: .35, browUp: .4, mouth: 'smile', nose: 0 }) }) })
+    actor(g, -185, 455, { rot: wob(T, 1) }, (g) => P.person(g, HOME, { front: 1, armL: [16, 12], armR: cu ? [16, 12] : [70, 30], face: cu ? { look: b > .75 ? [0, 0] : [.9, -.5], eyes: b > .75 ? 'half' : 'open', brow: .8, mouth: b > .75 ? 'flat' : 'wobble' } : { look: [.7, -.4], eyes: 'open', brow: .3, browUp: .4, mouth: 'grin' } }))
+  }))
+  P.light(g, { x: 270, y: 500, tint: '#FFB98A', amount: .35, shafts: .4 })
+}
+const scissors = (g, x, y, s, open, rot) => at(g, x, y, { s, rot }, () => { for (const k of [-1, 1]) at(g, 0, 0, { rot: k * open }, () => { piece(g, poly([[-10, k * 10], [-190, -k * 2], [-10, -k * 14]]), '#C9D3DA', { lift: .8 }); g.save(); g.lineWidth = 30; g.strokeStyle = '#5A1A14'; g.beginPath(); g.ellipse(92, k * 34, 46, 30, k * .3, 0, 7); g.stroke(); g.lineWidth = 21; g.strokeStyle = '#D9402F'; g.stroke(); g.restore(); piece(g, limb(0, 0, 50, k * 20, 13, 13), '#D9402F', { lift: .3 }) }); piece(g, oval(0, 0, 10), '#F4C63B', { lift: .3 }) })
+const dogOutline = (q) => { q.save(); q.strokeStyle = '#D9402F'; q.lineWidth = 6; q.setLineDash([16, 10]); for (const s of [-1, 1]) q.stroke(smooth([[s * 46, -74], [s * 74, -72], [s * 88, -30], [s * 80, 6], [s * 66, 0], [s * 62, -36]])); q.stroke(smooth([[-50, -70], [0, -84], [50, -70], [66, -20], [40, 10], [54, 60], [40, 96], [-40, 96], [-54, 60], [-40, 10], [-66, -20]])); q.setLineDash([]); q.fillStyle = P.INK; for (const s of [-1, 1]) { q.beginPath(); q.arc(s * 22, -36, 6, 0, 7); q.fill() } q.beginPath(); q.arc(0, -16, 9, 0, 7); q.fill(); q.restore() }
+S[6] = (T, u, a) => {
+  const cut = .12 + .22 * Math.abs(Math.sin(T * 9)), d = Math.sin(T * 9)
+  P.stage(g, { x: mix(-26, -8, u), y: mix(-14, 2, u), zoom: mix(1.9, 2.07, ease(u)) }, homeLayers(T, (g) => {
+    actor(g, 10, 292, { rot: wob(T, 1) }, (g) => P.person(g, HOME, { front: 1, armL: [58, 20], armR: [58, 20], tilt: Math.sin(T * 4.5) * .05, face: { look: [-.5 + d * .1, .9], eyes: a > 1.55 ? 'open' : 'open', brow: -.8, mouth: 'smirk' } }))
+    P.at(g, 0, 170, () => { piece(g, rect(-560, 0, 1120, 60, 8, 4), '#B9763F', { lift: 1.6 }); piece(g, rect(-520, 56, 1040, 700, 4, 5), '#8F5830'); for (const s of [-1, 1]) { piece(g, rect(s * 135 - 122, 96, 244, 150, 8, 6 + s), '#A86A3A', { lift: 1.1 }); piece(g, oval(s * 135, 206, 17), '#F2B632', { lift: .8 }) } })
+    piece(g, rect(-330, 118, 70, 54, 6), '#3E8F86'); for (const [x, c] of [[-312, '#F2B632'], [-292, '#C8503C'], [-272, '#3E6DB5']]) piece(g, limb(x, 116, x + (x + 292) * .6, 40, 8, 8), c, { lift: .5 })
+    actor(g, -165, 120, { rot: -.08 + d * .02 }, (g) => { P.sheet(g, 0, 0, 200, 240, { draw: dogOutline }); piece(g, oval(-92, 30, 26, 24, 2), HOME.skin) }, { border: 6 })
+    actor(g, 122, 112 - d * 8, { rot: .06 }, (g) => { scissors(g, 0, 0, .95, cut, 0); piece(g, oval(92, 4, 30, 27, 4), HOME.skin) }, { border: 6 })
+    for (let i = 0; i < 16; i++) { const q = (T * 1.5 + P.hash(i)) % 1, x = P.hs(i * 3.3) * 330 * q - 50, y = 100 - 330 * q * (1 - q) * (1 + P.hash(i + 4)) + q * 110; at(g, x, y, { rot: T * 5 + i }, () => piece(g, poly([[-14, -10], [15, -8], [4, 14]]), i % 3 ? '#FFFDF4' : '#F2C53D', { lift: .8, ink: 2.5 })) }
+  }, { night: 1, nochair: 1 }))
+  P.light(g, { x: 900, y: 320, r: 1200, tint: '#A9B2E0', amount: .26, glow: .55, vignette: .5 })
+}
+S[7] = (T, u, a) => {
+  const un = back((a - .2) / .45)
+  P.stage(g, { x: mix(-15, 15, u), y: mix(-72, -62, u), zoom: mix(1.55, 1.65, u) }, homeLayers(T, (g) => {
+    if (a > .4) P.burst(g, 155, 180, 300, '#F2B632', a - .4)
+    actor(g, -172, 430, { rot: wob(T, 1) }, (g) => P.person(g, HOME, { front: 1, armL: [60, 60], armR: [84, 10 + Math.sin(T * 12) * 8], squash: key(a, [[.2, .92], [.4, 1.06], [.6, 1]]), face: a < 1.55 ? { look: [.5, 0], eyes: 'happy', brow: .3, mouth: 'grin' } : { look: [0, 0], eyes: 'open', brow: .8, mouth: 'teeth', sweat: T + .01 } }))
+    actor(g, 155, 408, { rot: a > 1.4 ? key(a, [[1.4, 0], [1.6, .1], [1.8, .07]]) : 0, sy: Math.max(.04, un) }, (g) => dog(g, { face: { look: [0, 0], eyes: ['wide', 'open'], brow: 0, mouth: 'flat' } }))
+  }, { night: 1, nochair: 1 }))
+  P.light(g, { x: 830, y: 330, tint: '#B4BCE6', amount: .24, glow: .55, vignette: .4, side: .35 })
+}
+S[8] = (T, u, a) => {
+  const b = a - .25, hop = b > 0 ? -Math.abs(Math.sin(b * 8)) * 46 * (1 - b * .5) : 0
+  P.stage(g, { x: 6, y: mix(16, 6, u), zoom: b < 0 ? 2 : mix(1.94, 2.04, u), rot: b > 0 && b < .3 ? wob(T, 7, .03) : 0 }, homeLayers(T, (g) => {
+    if (b > 0) P.burst(g, 120, 90, 330, '#FFD34E', b)
+    actor(g, -120 - (b > 0 ? 12 : 0), 400 + (b > .06 ? key(b, [[.06, 0], [.2, -150], [.45, -20], [.6, 0]]) : 0), { rot: b > 0 ? -.1 : 0 }, (g) => P.person(g, HOME, { front: 1, armL: b > 0 ? [100, 50] : [16, 12], armR: b > 0 ? [100, 50] : [16, 12], face: b < 0 ? { look: [.9, .1], brow: .6, mouth: 'smile' } : { look: [.8, .3], eyes: 'wide', brow: .9, browUp: .7, mouth: 'shout' } }))
+    actor(g, 118, 410 + hop, { rot: wob(T, 2) }, (g) => dog(g, { wag: b > 0 ? Math.sin(T * 24) * .8 : 0, squash: b > 0 ? 1 + .05 * Math.sin(T * 20) : .97, tilt: b > .5 ? .1 : 0, tongue: b > .45 ? .5 + .5 * Math.sin(T * 14) : 0, pawL: b > 0 ? .45 : 0, pawR: b > 0 ? .45 : 0, face: say('L10', b < 0 ? { look: [-.5, 0], eyes: ['wide', 'open'], mouth: 'flat' } : { look: [0, 0], eyes: 'open', brow: .4, browUp: .5, mouth: 'grin' }) }))
+  }, { night: 1, nochair: 1 }))
+  P.light(g, { x: 700, y: 500, tint: '#B4BCE6', amount: .22, glow: .6, vignette: .4, side: .35 })
+}
+S[9] = (T, u, a) => {
+  const mx = key(a, [[.2, 40], [.7, 0], [1.5, 10], [2.2, -10]]), look = a < .35 || a > 2.1
+  P.stage(g, { x: mix(5, -8, u), y: mix(-66, -58, u), zoom: mix(1.6, 1.74, ease(u)) }, classLayers(T, (g) => {
+    actor(g, 150, 440, { rot: wob(T, 1) }, (g) => P.person(g, PLUM, { armR: [48, -100], armL: [20, 20], lean: -.1, tilt: -.08, face: say('L11', { look: look ? [-.3, 0] : [-.95, .6], brow: -.6, brow1: .8, eyes: 'open', mouth: 'flat' }) }))
+    actor(g, -165, 412, { rot: wob(T, 2, .02) }, (g) => dog(g, { wag: Math.sin(T * 14) * .5, tilt: 0, face: { look: a > 1.3 ? [0, 0] : [.7, -.5], eyes: 'open', brow: .8, mouth: a > 1.3 ? 'teeth' : 'smile', sweat: T + .01 } }))
+    // magnifying glass with a real big view of the dog's ruled paper
+    actor(g, 20 + mx, 152, { rot: -.72 + wob(T, 6, .02) }, (g) => { piece(g, limb(58, 58, 128, 132, 15, 17), '#8A5A36'); piece(g, oval(140, 136, 27, 25, 3), PLUM.skin); piece(g, oval(0, 0, 92), '#C8302C'); piece(g, oval(0, 0, 74), '#FFFDF2', { lift: 0, print: (q) => { P.lines('#7FA9D8', 44)(q); q.fillStyle = 'rgba(160,220,240,.28)'; q.fillRect(-90, -90, 180, 180); q.strokeStyle = 'rgba(255,255,255,.95)'; q.lineWidth = 12; q.lineCap = 'round'; q.beginPath(); q.arc(0, 0, 54, PI * 1.1, PI * 1.4); q.stroke() } }) }, { border: 6 })
+  }))
+  P.light(g, { x: 250, y: 520, shafts: .5 })
+}
+const sil = document.createElement('canvas'); sil.width = 1080; sil.height = 1920
+const blankBack = (g, draw) => { const x = sil.getContext('2d'), m = g.getTransform(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, 1080, 1920); x.setTransform(m); draw(x); x.setTransform(m); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#EFDDB4'; x.fillRect(-2000, -2000, 4000, 4000); x.globalCompositeOperation = 'source-over'; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(sil, 0, 0); g.restore() }
+S[10] = (T, u, a) => {
+  const th = key(a, [[.95, 0], [1.2, PI], [1.95, PI], [2.2, PI * 2]]), c = Math.cos(th), sx = Math.sign(c || 1) * Math.max(.05, Math.abs(c)), q = { front: 1, armL: a < .4 ? [20, 14] : [52, 74], armR: a < .4 ? [20, 14] : [52, 74], tilt: a < .4 ? .04 : .09, face: say('L12', { look: a < .4 ? [.8, -.4] : a < 1 ? [.1, 0] : [0, 0], brow: .7, browUp: .4, eyes: a > 2.2 ? 'open' : 'open', mouth: a > 2.1 ? 'grin' : 'teeth', sweat: T + .01 }) }
+  P.stage(g, { x: 0, y: mix(24, 10, u), zoom: mix(2.22, 2.36, u), rot: .02 }, classLayers(T, (g) =>
+    at(g, 0, 392, { rot: wob(T, 1), sx: Math.abs(sx) }, () => cutout(g, (g) => { if (c >= 0) P.person(g, MILO, q); else { blankBack(g, (x) => P.person(x, MILO, { ...q, tilt: 0 })); P.text(g, '100%', 0, -440, { size: 92, color: '#6B4A2A', rot: -.06, font: '"Marker Felt"' }); P.text(g, 'PAPER', 0, -350, { size: 82, color: '#D92B23', rot: -.06, font: '"Marker Felt"' }) } })), { k: -1 }))
+  P.light(g, { x: 250, y: 500, shafts: .5 })
+}
+S[11] = (T, u, a) => {
+  const p = back(a / .25), k = clamp((a - .45) / .3)
+  P.stage(g, { x: mix(20, 10, u), y: mix(-120, -138, ease(u)), zoom: mix(1.5, 1.64, ease(a / .6)) }, classLayers(T, (g) => {
+    actor(g, 172, 358, { rot: wob(T, 1) }, (g) => P.person(g, PLUM, { holdL: (g) => piece(g, limb(-8, 60, 14 + Math.sin(T * 18) * 5, -190, 9, 6), '#8A5A36', { lift: .7 }), armL: [mix(60, 128, p), 22 + (a > .4 ? Math.sin(T * 18) * 5 : 0)], armR: [48, -100], tilt: .04, squash: key(a, [[0, .94], [.15, 1.05], [.3, 1]]), face: say('L13', { look: [-.6, .1], brow: .4, browUp: .8, eyes: 'open', mouth: 'grin' }) }))
+    actor(g, -165, 352, { rot: wob(T, 2) }, (g) => P.person(g, MILO, { armL: [16, 12], armR: [16, 12], tilt: .06, squash: key(a, [[.4, 1], [.52, .92], [.7, 1.05], [.85, 1]]), face: { look: [.35, -1], eyes: 'wide', brow: .6, browUp: .7, mouth: a > .5 ? 'o' : 'flat' } }))
+  }, { k, board: mix(5, 1.2, ease(a / .45)) }))
+  P.light(g, { x: 500, y: 460, glow: .45 })
+}
+S[12] = (T, u, a) => {
+  const s = key(a, [[0, 1.7], [.16, .94], [.28, 1]]), h = -Math.abs(Math.sin(a * 8)) * 34
+  P.stage(g, { x: 0, y: mix(-68, -60, u), zoom: mix(1.52, 1.6, u), rot: a < .3 ? wob(T, 7, .02) : 0 }, classLayers(T, (g) => {
+    P.burst(g, -120, -225, 265, '#FFD34E', a + .1)
+    actor(g, -120, 440 + h, { rot: wob(T, 1) }, (g) => { P.person(g, MILO, { armL: [158, 14], armR: [158, 14], face: { look: [0, -.1], eyes: 'happy', brow: .3, browUp: .5, mouth: 'grin' } }) })
+    actor(g, -120, -225 + h, { rot: .03 + wob(T, 3, .02), s }, (g) => { P.sheet(g, 0, 0, 300, 250, { draw: (q) => aplus(q, 1.15) }); piece(g, oval(-128, 112, 27, 25, 2), MILO.skin); piece(g, oval(128, 112, 27, 25, 4), MILO.skin) })
+    actor(g, 172, 412, { rot: wob(T, 2) }, (g) => dog(g, { wag: Math.sin(T * 20) * .7, tilt: -.08, tongue: .5 + .5 * Math.sin(T * 14), face: { look: [-.8, -1], eyes: 'wide', pupil: 1.5, brow: .2, browUp: .5, mouth: 'smile' } }))
+  }))
+  P.light(g, { x: 400, y: 460, shafts: .5, glow: .45 }); P.at(g, 540, 960, { s: 1.7 }, () => P.confetti(g, a + 2, { n: 60 }))
+}
+const CHOMP = [.35, .95, 1.5], GULP = 1.86                        // on the three rip sounds, then the pop
+const deskTop = (g) => { piece(g, poly([[-540, -92], [540, -92], [570, 14], [-570, 14]]), '#DDA05E', { lift: 1.2, print: P.lines('rgba(110,60,20,.22)', 22) }); piece(g, rect(-560, 0, 1120, 58, 8, 4), '#C98546', { lift: 1.6 }); piece(g, rect(-520, 54, 1040, 700, 4, 5), '#8F5830'); for (const s of [-1, 1]) { piece(g, rect(s * 135 - 122, 92, 244, 150, 8, 6 + s), '#A86A3A', { lift: 1.1 }); piece(g, oval(s * 135, 206, 17), '#F2B632', { lift: .8 }) } }
+S[13] = (T, u, a) => {
+  const n = CHOMP.filter((c) => a >= c).length, next = CHOMP[n] ?? 9, since = n ? a - CHOMP[n - 1] : 9, gone = clamp((a - GULP) / .12), DX = 104, DY = 385
+  // the bite that is happening: swing that corner of the sheet up into the mouth, chomp, bring it back down so the hole shows
+  const go = next < 9 ? ease((a - next + .26) / .2) : 0, back_ = since < .2 ? 1 - ease((since - .05) / .15) : 0, i = go > 0 ? n : n - 1, k = Math.max(go, back_), B = BITES[Math.max(0, i)]
+  const sx = -B[0] * .96 * k, sy = mix(-92, -250 - B[1], k), jaw = go > 0 ? 'shout' : since < .1 ? 'teeth' : 'talk', chew = Math.abs(Math.sin(a * 17))
+  P.stage(g, { x: 16, y: mix(148, 162, u), zoom: mix(1.98, 2.1, ease(u)), rot: .02 }, classLayers(T, (g) => {
+    actor(g, -122, 345, { rot: wob(T, 1) }, (g) => P.person(g, MILO, { front: 1, armL: [125, 45], armR: [125, 45], face: { look: a > 1.6 ? [0, 0] : [.8, .3], eyes: 'wide', brow: 1, browUp: .5, mouth: a > 1.6 ? 'wobble' : 'shout' } }))
+    at(g, 0, 372, () => deskTop(g))
+    actor(g, DX, DY, { rot: wob(T, 2) }, (g) => dog(g, { wag: Math.sin(T * 18) * .7, squash: since < .09 ? .95 : since < .18 ? 1.03 : 1, tongue: a > 1.97 ? .3 : 0,
+      mid: gone < 1 && ((g) => { const s = 1 - gone, y = mix(sy, -230, gone); aSheet(g, sx, y, -.03 + wob(T, 6, .02) + sx * -.0006, n, Math.max(.05, s)); if (gone < .5) for (const q of [-1, 1]) piece(g, oval(sx + q * 138 * s, y + 46, 28, 26, 3 + q), DOG.color) }),
+      face: a > 1.97 ? { look: [0, 0], eyes: 'happy', brow: .3, mouth: 'smile' } : { look: [0, go > 0 || !n ? .7 : .2], eyes: go > 0 || !n ? 'wide' : 'happy', pupil: 1.5, brow: .2, browUp: go > 0 ? .6 : .2, mouth: gone > 0 ? 'o' : !n && !go ? 'grin' : jaw, open: .15 + .5 * chew } }))
+    // bits: a burst out of the mouth on every chomp
+    CHOMP.forEach((c, m) => { const b = a - c; if (b < 0 || b > .62) return; for (let j = 0; j < 12; j++) { const h = P.hash(j * 3.7 + m * 11), sd = j % 2 ? 1 : -1, x = DX + sd * (78 + (330 + 420 * h) * b), y = DY - 226 + P.hs(j + m) * 16 - (120 + 420 * P.hash(j * 1.9 + m)) * b + 1250 * b * b, z = (.75 + .7 * P.hash(j + m * 5)) * (b > .5 ? (.62 - b) / .12 : 1)
+      at(g, x, y, { rot: b * (P.hs(j + m) * 14) + j, s: Math.max(.05, z) }, () => piece(g, poly([[-17, -11], [2, -16], [18, -7], [9, 14], [-9, 12]]), j % 4 === 3 ? '#E2574A' : '#FFFDF4', { lift: .5, ink: 2.5, edge: 1.5 })) } })
+  }, { k: -1 }))
+  P.light(g, { x: 250, y: 500, shafts: .5 })
+}
+const trophy = (g, x, y) => at(g, x, y, () => { piece(g, rect(-34, -20, 68, 22, 4), '#6B3F2A'); piece(g, rect(-8, -56, 16, 40, 3), '#E0A92E'); piece(g, smooth([[-46, -140], [46, -140], [36, -76], [0, -52], [-36, -76]]), '#F4C63B') })
+S[14] = (T, u, a) => {
+  const w = LN.L17.start - TLs(14).start, b = a - w
+  P.stage(g, { x: mix(-14, 6, ease(u)), y: mix(56, 64, u), zoom: mix(1.7, 1.8, u), rot: -.015 }, [
+    { z: 260, blur: FAR, draw: (g) => { P.wall(g, '#A8C08A', P.stripes('rgba(255,255,230,.22)', 120, 60)); P.skirting(g, 250, '#FFF3DA'); P.window(g, -330, -560, 380, 440, { curtain: '#C8503C' }); P.shelf(g, 330, -620, 440, 12); piece(g, rect(110, -390, 440, 26, 4), '#9B6236', { lift: 1.3 }); trophy(g, 200, -390); trophy(g, 330, -390); globe(g, 460, -390, .8); P.frame(g, 60, -800, 190, 150, '#8A5A36', (q) => { P.text(q, 'No.1', 0, -14, { size: 54, color: '#3F6E4A' }); P.text(q, 'SCHOOL', 0, 36, { size: 34, color: '#3F6E4A' }) }, .03); clock(g, 10, -560, 58, 2.4); P.frame(g, 400, -880, 170, 140, '#C8503C', (q) => P.tree(q, 0, 60, .24), -.03) } },
+    { z: 130, blur: MID, draw: (g) => { P.floor(g, 300, '#8F5A3A'); plant(g, -420, 330, 1.3); P.desk(g, 380, 230, 420, 200) } },
+    { z: 0, draw: (g) => {
+      actor(g, 160, 490, { rot: wob(T, 2) }, (g) => P.person(g, HEAD, { front: 1, armL: b > .55 ? [30, 100] : [44, -96], armR: [44, -96], tilt: b > 0 ? .05 : -.03, squash: key(b, [[0, 1], [.12, 1.04], [.3, 1]]), face: say('L17', { look: b > .85 ? [0, 0] : [-.9, 0], brow: b > 0 ? .3 : -.5, browUp: b > 0 ? .7 : 0, brow1: .8, eyes: b > 0 ? 'open' : 'half', mouth: b > 0 ? 'grin' : 'flat' }) }))
+      actor(g, -152, 500, { rot: wob(T, 1) + (b > .5 ? .012 * Math.sin(T * 40) : 0) }, (g) => P.person(g, PLUM, { front: 1, armL: [45, -145], armR: [45, -145], tilt: .02 + wob(T, 4, .03), hold: (g) => { aSheet(g, -84, 6, wob(T, 8, .05), 3, .78); piece(g, oval(-188, 24, 27, 25, 2), PLUM.skin) }, face: say('L16', b > .5 ? { look: [0, 0], eyes: 'wide', brow: 1, browUp: .5, mouth: 'teeth', sweat: T + .01 } : { look: [.85, 0], eyes: 'wide', brow: .9, browUp: .4, mouth: 'wobble', sweat: T + .01 }) }))
+    } },
+    near((g) => { books(g, -410, 0, .03); P.at(g, 415, 60, { s: 1.7 }, () => trophy(g, 0, 0)) }),
+  ])
+  P.light(g, { x: 280, y: 440, shafts: .5 })
+}
+// ---------- the frame ----------
+const TLs = (n) => TL.shots.find((s) => s.n === n)
+window.render = (t) => {
+  NOW = t + 1e-6; const T = P.stepT(t), s = TL.shots.find((s) => t < s.end - 1e-6) ?? TL.shots.at(-1), a = Math.max(0, t - s.start)
+  P.setKey([3, 6, 7, 8].includes(s.n) ? -1 : 1)                     // street: sun on the right. Night: the lamp on the right. Everywhere else: the window on the left
+  S[s.n](T, clamp(a / s.dur), a)
+  const c = TL.pages.find((p) => t >= p.start - 1e-6 && t < p.end)
+  if (c) { let hot = 0; P.caption(g, c.words.map((w) => ({ w: w.w, hot: w.hot && !hot++ })), t - c.start) }
+  return s.n
+}
+render(0)
+</script>

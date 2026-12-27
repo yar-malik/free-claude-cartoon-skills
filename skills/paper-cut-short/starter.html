@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="paper.js"></script>
+<script>
+// Working example of the look (3 pictures: t 0-2 kitchen, 2-4 street, 4-6 close-up). Copy the parts, write your own story.
+const g = document.getElementById('c').getContext('2d')
+const MUM = { adult: 1, skirt: 1, hair: 'bun', hairColor: '#5A2E1E', skin: '#E8A877', top: '#3E8F86', topPrint: P.dots('rgba(255,255,255,.55)', 44, 6), bottom: '#C8503C', collar: '#FFF3DC', shoes: '#7A2E2A' }
+const KID = { hair: 'mop', hairColor: '#2E1D17', skin: '#F2BC8D', top: '#F2B632', topPrint: P.stripes('#E2703A', 54, 27, Math.PI / 2), bottom: '#3E6DB5', shorts: 1, socks: '#FFF8E8', shoes: '#C8503C', bag: '#C8503C' }
+const CAT = { color: '#E08B3E', ear: 'point', tail: 'thin', collar: '#3E6DB5' }
+const talk = (T, s) => .25 + .75 * Math.abs(Math.sin(T * 11 + s))
+function kitchen(T, u) {
+  P.stage(g, { x: P.mix(-30, 40, u), y: P.mix(10, -20, u), zoom: P.mix(1.12, 1.2, u) }, [
+    { z: 260, draw: (g) => { P.wall(g, '#F3D79B', P.stripes('rgba(214,150,70,.28)', 120, 60)); P.skirting(g, 250, '#FFF3DA')
+        P.window(g, -300, -470, 420, 480, { curtain: '#E2574A' }); P.shelf(g, 330, -560, 440, 3); P.shelf(g, 330, -330, 440, 9); P.frame(g, 330, -830, 190, 150, '#8A5A36', (q) => P.hill(q, 0, 70, 90, 110, '#7DB65A')) } },
+    { z: 120, draw: (g) => P.floor(g, 300, '#C98F58', { tiles: 1 }) },
+    { z: 0, draw: (g) => { P.at(g, 185, 440, { rot: P.wob(T, 1) }, () => P.cutout(g, (g) => P.person(g, MUM, { armL: [58, -100], armR: [58, -100], lean: .05, tilt: .06, face: { look: [-.9, .5], brow: -.8, mouth: 'talk', open: talk(T, 1) } })))
+        P.at(g, -215, 470, { rot: P.wob(T, 2) }, () => P.cutout(g, (g) => P.person(g, KID, { armL: [18, 14], armR: [150, 20], tilt: -.06, face: { look: [.8, -.5], brow: .8, eyes: 'wide', mouth: 'teeth', sweat: T }, hold: (g) => P.sheet(g, 0, -40, 130, 160, { rot: .1 }) }))) } },
+    { z: -260, blur: 5, draw: (g) => { P.at(g, -330, 700, () => P.bush(g, 0, 60, 1.1)); P.lamp(g, 330, -900, 160) } },
+  ])
+  P.light(g, { x: 260, y: 520, shafts: .55 })
+  P.caption(g, [{ w: 'who ate' }, { w: 'the cake?', hot: 1 }], u * 2)
+}
+function street(T, u) {
+  P.stage(g, { x: P.mix(-90, 90, u), y: 0, zoom: 1.2 }, [
+    { z: 900, draw: (g) => { P.wall(g, '#8FD0E6'); P.sun(g, 380, -900, 130, '#FFD34E', T); P.cloud(g, -500 + T * 30, -950, 1.5); P.cloud(g, 700 - T * 20, -640, 1.1) } },
+    { z: 600, draw: (g) => { P.hill(g, -500, 420, 900, 620, '#A9CF7A'); P.hill(g, 600, 420, 900, 480, '#93C267', 3) } },
+    { z: 330, draw: (g) => { P.house(g, -430, 300, 1.7, '#F4C97F', '#C8503C'); P.house(g, 70, 300, 1.5, '#EFA08A', '#3E6DB5', 4); P.house(g, 520, 300, 1.8, '#BFD9C6', '#7A4E8C', 7) } },
+    { z: 120, draw: (g) => { P.floor(g, 300, '#7FB85C', { print: () => {} }); P.tree(g, 420, 350, 1.15, '#5FA04E', T) } },
+    { z: 0, draw: (g) => { P.at(g, -200 + u * 60, 450, () => P.cutout(g, (g) => P.person(g, KID, { walk: T * 1.4, armL: [40, 30], armR: [-30, 40], lean: .08, face: { look: [.9, 0], mouth: 'grin', eyes: 'happy' } })))
+        P.at(g, 210 + u * 60, 480, () => P.cutout(g, (g) => P.animal(g, CAT, { wag: Math.sin(T * 8) * .5, tilt: .05, face: { look: [-.8, -.4], mouth: 'smile' } }))) } },
+    { z: -280, blur: 6, draw: (g) => { P.bush(g, -420, 830, 1.2); P.bush(g, 450, 860, 1.1, '#3F7D3B', 4) } },
+  ])
+  P.light(g, { x: 800, y: 260 }); P.caption(g, [{ w: 'best' }, { w: 'friends', hot: 1 }], u * 2)
+}
+function close(T, u) {
+  P.stage(g, { x: 0, y: -60, zoom: P.mix(1.75, 1.95, u), rot: -.03 }, [
+    { z: 300, blur: 4, draw: (g) => { P.wall(g, '#E2705A', P.stripes('rgba(120,20,20,.12)', 120, 60)); P.window(g, -200, -340, 380, 420, { curtain: '#F2B632' }); P.shelf(g, 330, -300, 420, 5) } },
+    { z: 0, draw: (g) => P.at(g, 0, 360, { rot: P.wob(T, 1) }, () => P.cutout(g, (g) => P.person(g, KID, { front: 1, armL: [70, 75], armR: [70, 75], squash: 1 + .03 * Math.sin(T * 30), face: { look: [0, 0], eyes: 'wide', brow: .9, browUp: .6, mouth: 'shout', sweat: T } }))) },
+  ])
+  P.light(g, { x: 300, y: 500, tint: '#FFC9A0', amount: .25 }); P.caption(g, [{ w: 'oh' }, { w: 'no!', hot: 1 }], u * 2)
+}
+window.render = (t) => { const T = P.stepT(t), n = Math.min(2, Math.floor(T / 2)), u = T / 2 - n; [kitchen, street, close][n](T, u); return n + 1 }
+render(0)
+</script>
