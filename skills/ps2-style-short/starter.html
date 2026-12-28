@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>PS2 style starter</title>
+<script type="importmap">{ "imports": { "three": "./node_modules/three/build/three.module.js", "three/addons/": "./node_modules/three/examples/jsm/" } }</script>
+<script src="timeline.js"></script>
+<script type="module">
+// Test scene: shows what the kit can do. Replace the cast, the places and the shots with your own.
+import * as G from './ps2.js'
+const { h, ease, clamp } = G, game = G.game({ mood: 'sunset' }), { scene, hud } = game
+const dev = G.person({ hair: 'messy', top: 'hoodie', topColor: '#4d7a4a', skin: '#b97d56', beard: 'stubble', age: 24 })
+const mum = G.person({ female: true, hair: 'bob', hairColor: '#5a3a2a', top: 'cardigan', topColor: '#8a3f5c', bottomColor: '#4a3d3a', age: 52, glasses: true, height: .93 })
+const clerk = G.person({ hair: 'bald', moustache: true, hairColor: '#3a2a20', top: 'shirt', topColor: '#d8cfae', apron: '#2f6b46', build: 1.3, age: 50, skin: '#d2a078' })
+const city = G.street({}), home = G.room({}), shop = G.room({ w: 7, d: 6, wallColor: '#c9d3b8', wallKind: 'tile', floorColor: '#d8d2c0', floorKind: 'tile', window: false })
+const s1 = G.shelves({ w: 3, seed: 2 }), s2 = G.shelves({ w: 3, seed: 5 }); s1.position.set(-1.7, 0, -2.7); s2.position.set(1.7, 0, -2.7); shop.add(s1, s2)
+scene.add(city, home, shop, dev.root, mum.root, clerk.root)
+const place = (which, mood) => { for (const q of [city, home, shop]) q.visible = q === which; game.setMood(mood) }
+window.TL = window.TL || { total: 7, shots: [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id, start: id - 1, end: id })) }
+window.render = (t) => {
+  const id = Math.min(7, Math.floor(t) + 1); hud.clear(); for (const p of [dev, mum, clerk]) p.root.visible = false
+  const put = (p, x, y, z, r) => { p.root.visible = true; p.root.position.set(x, y, z); p.root.rotation.y = r }
+  if (id === 1) { place(city, 'sunset'); put(dev, 0, .14, -4.6, .25); dev.pose({ do: 'talk', t, mood: 'worried', mouth: .5, look: [.3, 0] }); game.cam([.25, 1.68, -3.55], [.02, 1.56, -4.6], 42); hud.caption([{ w: 'MY MUM' }, { w: 'WANTS' }, { w: 'MILK', key: 1 }]) }
+  if (id === 2) { place(city, 'sunset'); put(dev, -1 + (t % 1) * 3, 0, .4, Math.PI / 2 - .5); dev.pose({ run: t * 5, t, mood: 'scared', mouth: .5 }); game.cam([3.6, .8, 3.6], [0, 1.25, -1.5], 58); hud.status({}); hud.map({ blips: [{ x: .4, y: -.5, big: 1 }] }); hud.mission('THE MILK RUN') }
+  if (id === 3) { place(home, 'inside'); put(mum, 0, 0, -.6, 0); mum.pose({ do: 'hips', t, mood: 'angry', mouth: .75 }); game.cam([.3, 1.35, .85], [0, 1.4, -.6], 48) }
+  if (id === 4) { place(shop, 'shop'); put(clerk, 0, 0, -1.2, 0); clerk.pose({ do: 'crossed', t, mood: 'smug', look: [-.5, 0] }); game.cam([-.5, 1.5, .5], [0, 1.45, -1.2], 48); hud.choice(['BUY MILK', 'RUN', 'CALL MUM'], 1) }
+  if (id === 5) { place(shop, 'shop'); put(dev, -.6, 0, -.4, 1.1); put(clerk, .7, 0, -.6, -1.1); dev.pose({ do: 'shrug', t, mood: 'shocked', mouth: .8 }); clerk.pose({ do: 'point', t, mood: 'laughing', mouth: .7 }); game.cam([0, 1.3, 2.6], [0, 1.1, -.5], 45); hud.banner('MISSION FAILED', 'wrong milk', 1, '#c8322a', 520) }
+  if (id === 6) { place(city, 'noon'); put(dev, 0, .14, -5, .3); put(mum, 1.1, .14, -5, -.4); dev.pose({ do: 'phone', t, mood: 'sad', mouth: .2 }); mum.pose({ do: 'armsUp', t, mood: 'laughing', mouth: .8 }); game.cam([1.2, 1.2, 0], [.5, 1.15, -5], 40) }
+  if (id === 7) { place(city, 'night'); put(dev, 0, .14, -4.6, -.3); dev.pose({ do: 'think', t, mood: 'smug', look: [-.5, .2] }); game.cam([-.35, 1.6, -3.3], [0, 1.52, -4.6], 42) }
+  game.render(t); return id
+}
+</script>
