@@ -1,0 +1,80 @@
+[
+ {
+  "id": "l01_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "Brain freeze does not start in your brain."
+ },
+ {
+  "id": "l02_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "It starts on the roof of your mouth."
+ },
+ {
+  "id": "l03_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "Ice cream hits it, and it gets cold fast."
+ },
+ {
+  "id": "l04_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "Scientists think the tiny blood vessels squeeze tight."
+ },
+ {
+  "id": "l05_CELL",
+  "voice": "af_bella",
+  "speed": 0.98,
+  "text": "Hey! Who shrank the hallway?"
+ },
+ {
+  "id": "l06_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "Then they warm up again, and swell up big."
+ },
+ {
+  "id": "l07_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "Pain sensors feel it, and the trigeminal nerve calls the brain."
+ },
+ {
+  "id": "l08_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "But your brain gets the address wrong."
+ },
+ {
+  "id": "l09_BRAIN",
+  "voice": "bm_george",
+  "speed": 1.08,
+  "text": "It is the forehead! Definitely the forehead!"
+ },
+ {
+  "id": "l10_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "So eat it slowly."
+ },
+ {
+  "id": "l11_NARR",
+  "voice": "am_puck",
+  "speed": 1.02,
+  "text": "In one study, slow eaters got it less than half as often."
+ },
+ {
+  "id": "l12_GUS",
+  "voice": "am_onyx",
+  "speed": 1.05,
+  "text": "Slowly. Got it."
+ },
+ {
+  "id": "l13_BRAIN",
+  "voice": "bm_george",
+  "speed": 1.08,
+  "text": "Forehead!"
+ }
+]

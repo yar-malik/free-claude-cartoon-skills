@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>explainer starter</title>
+<!-- A working test page: ?part=person | xray | brain | vessel | nerve | tunnel. Look at it once, then write your own index.html + main.js. -->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import { THREE, V3, cl, ss, hash } from './lib.js'
+import { person } from './people.js'
+import { aimLights } from './skin.js'
+import { cinematic } from './cinematic.js'
+import { xray, brain, vessel, nerve, tunnel, tissue, studio, softboxEnv, tag } from './anatomy.js'
+const part = new URLSearchParams(location.search).get('part') || window.PART || 'xray'
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(1080, 1920); document.body.append(renderer.domElement)
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.localClippingEnabled = true   // xray() needs it
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1080 / 1920, 0.02, 100); scene.environment = softboxEnv(renderer)
+scene.environmentIntensity = 0.45
+const key = new THREE.SpotLight(0xfff0dd, 60, 0, 0.7, 0.6, 2); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.radius = 5; scene.add(key, key.target)
+const rim = new THREE.DirectionalLight(0x6fc0ff, 3.2); scene.add(rim, rim.target); scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x40304a, 0.45))
+const fx = cinematic(renderer, scene, camera, { width: 1080, height: 1920, bloom: 0.16 })
+const stage = studio(part === 'person' ? { top: 0xffc75a, bottom: 0xff8a3c, glow: 0xfff0a0 } : {}); scene.add(stage)
+const focus = V3(0, 1.45, 0.3), light = (f, k = [-1.6, 1.4, 2.2]) => { key.position.copy(f).add(V3(...k)); key.target.position.copy(f); rim.position.copy(f).add(V3(2, 1.2, -2)); rim.target.position.copy(f); aimLights(camera, { key: k, rim: [2, 1.2, -2], rc: 0x6fc0ff, ri: 2 }) }
+let draw
+if (part === 'person' || part === 'xray') {
+  const P = person({ out: 'tee', shirt: 0x2f7bff, trim: 0xffd23f, pants: 0x27305a, stripe: true, style: 'messy', hair: [0x5a2f1c, 0x6f3c22, 0x4a2515], brow: 0x42210f, skin: 0xf0a878, lip: 0xc96a55, iris: ['#58b4e8', '#205a9c'], nose: 0.075 }); scene.add(P.root)
+  const X = xray(P), b = brain({ r: 0.29 }); b.position.set(0, 0.16, -0.05); P.head.add(b)
+  const n = nerve([[0.02, -0.13, 0.27], [0.08, -0.1, 0.1], [0.06, -0.02, -0.04], [0.02, 0.06, -0.06]], { r: 0.012, branches: 6 }); P.head.add(n)
+  draw = (t) => { const k = part === 'person' ? 0 : ss(0.2, 1.6, t); P.pose({ open: 0.55, smile: -0.4, lid: 0.02, brow: 0.8, tilt: -0.6, look: [0.1, 0.2], head: [0, 0.35, 0.05], L: { p: [0.36, 1.3, 0.3], palm: [-1, 0, 0], curl: 0.2 }, R: { p: [-0.36, 1.3, 0.3], palm: [1, 0, 0], curl: 0.2 }, t }); X.set(k); b.visible = n.visible = k > 0; n.set(t * 0.8, 1)
+    camera.position.set(0.25, 1.5, 3.1); camera.lookAt(0, 1.32, 0); fx.setAperture(0.03); P.facePos(focus) }
+} else if (part === 'brain') { const b = brain({ r: 1 }); scene.add(b); draw = (t) => { b.rotation.y = 0.35 + t * 0.1; b.mood(0.5 + 0.5 * Math.sin(t * 12), [0.3, 0], 0.8); camera.position.set(0, 0.6, 7.6); camera.lookAt(0, -0.1, 0); focus.set(0, 0, 1) } }
+else if (part === 'vessel') { const P = [[-2.4, -3, 0], [-0.5, -1, 0.4], [0.5, 1, -0.2], [2, 3.2, 0]], v = vessel(P, { r: 0.55, glass: true }), w = vessel(P.map(([x, y, z]) => [x + 1.6, y - 1.6, z - 1.6]), { r: 0.4 }), n = nerve(P.map(([x, y, z]) => [x - 1.3, y + 1, z - 0.3]), { r: 0.1, branches: 14 }); scene.add(v, w, n)
+  draw = (t) => { const k = 0.55 + 0.75 * ss(0.8, 2, t); v.set(t, k, 0.12); w.set(t, k, 0.1, 1); n.set(t * 0.6, 1); camera.position.set(0, 0, 9.5); camera.lookAt(0, 0, 0); focus.set(0, 0, 0.5) } }
+else { const u = tunnel({ r: 1 }); scene.add(u); const l = new THREE.PointLight(0xffb090, 14, 9); scene.add(l); draw = (t) => { u.set(t, 0.5 * ss(1, 2, t)); camera.position.set(0.05, 0.2, 0.2); camera.lookAt(0.3, 0.2, -4); l.position.set(0.1, 0.3, -1.2); focus.set(0, 0, -2.5) } }
+window.render = (t) => { draw(t); camera.updateMatrixWorld(); light(focus); fx.render(t, focus); return 0 }
+</script>
