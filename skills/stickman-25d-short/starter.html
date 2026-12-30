@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><title>2.5D stickman starter</title>
+<!-- A working test page: ?part=street | face | room. Look at it once, then write your own index.html + main.js. -->
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { Stick } from './stick.js'
+import { film } from './film.js'
+import { mat, sign, glow, box, shaft, dust } from './textures.js'
+import { sky, hills, clouds, house, tree, lamp, crate, bush, bulbs, puddle, ease, backOut } from './stage.js'
+const part = new URLSearchParams(location.search).get('part') || window.PART || 'street'
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(1080, 1920); document.body.append(renderer.domElement)
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(36, 1080 / 1920, 0.05, 200)
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.22
+const fx = film(renderer, scene, camera, { aperture: 1.5, bloom: 0.22, bloomThreshold: 1.25, vignette: 0.32 })
+const key = new THREE.SpotLight('#FFE3BC', 260, 0, 0.62, 0.5, 2); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0005; key.shadow.radius = 4; scene.add(key, key.target)
+const back = new THREE.DirectionalLight('#7FB4FF', 1.5); scene.add(back, back.target); scene.add(new THREE.HemisphereLight('#A9B8FF', '#5A3A4A', 0.55))
+const bob = new Stick({ top: '#F2B632', outfit: 'hoodie', hair: 'tuft', hairColor: '#2A1A12', bottom: '#31456E', shoes: '#D8452E', height: 1.75 })
+const ann = new Stick({ top: '#3FA7A0', outfit: 'apron', accent: '#FFF1D6', hair: 'bun', hairColor: '#8A3B22', bottom: '#3A2B52', shoes: '#2E2A4A', height: 1.65, seed: 5 })
+const ghost = new Stick({ silhouette: '#15102A', faceInk: '#F4EFFF', hair: 'tuft', height: 1.75 })
+scene.add(bob.mesh, ann.mesh, ghost.mesh)
+const L = { side: -1, rim: '#8FC2FF', shade: 0.4, shadeColor: '#2A1A58' }, ticks = []
+const add = (o, x = 0, y = 0, z = 0, ry = 0) => { o.position.set(x, y, z); o.rotation.y += ry; scene.add(o); if (o.tick) ticks.push(o); return o }
+if (part !== 'room') {
+  scene.fog = new THREE.Fog('#8A5A9A', 9, 60); add(sky('#2B2068', '#FF9A73', { stars: 0.8, sun: [-9, 9, 4, '#FFD9A0'] })); add(hills('#5A4390', { skyline: true, z: -26 })); add(clouds('#F2A9B5', 7))
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), mat('asphalt', { color: '#4B4A66', repeat: [9, 9], rough: 0.5 })); road.rotation.x = -Math.PI / 2; road.receiveShadow = true; scene.add(road)
+  const walk = box(30, 0.16, 3, mat('concrete', { color: '#B7A7B8', repeat: [10, 1] }), 0.04); add(walk, 0, 0.0, -2.2)
+  add(house({ w: 4.4, h: 7, color: '#C65B4A', shop: 'SOUP', seed: 3 }), -2.6, 0.08, -3.6); add(house({ w: 3.4, h: 5.6, color: '#3E7C8C', lit: 0.7, seed: 8, kind: 'plaster' }), 1.5, 0.08, -3.7); add(house({ w: 4, h: 8, color: '#D79A4B', seed: 12 }), 5.4, 0.08, -3.8)
+  add(lamp({ light: true }), 1.35, 0.08, -1.1); add(tree({ seed: 4 }), 3, 0.08, -1.6); add(crate(0.55), -1.75, 0.08, -1.5, 0.3); add(crate(0.4), -1.7, 0.63, -1.5, -0.2); add(bush(), 2.2, 0.08, -2.6); add(bulbs([-3, 3.7, -2.4], [3, 3.4, -2], 16)); add(puddle(0.8), 0.9, 0, 0.5)
+  const near = add(lamp({ h: 3, on: false }), -1.15, 0, 2.6)   // something big and blurred close to the lens
+} else {
+  scene.fog = new THREE.Fog('#3A2550', 7, 26)
+  const fl = box(8, 0.1, 7, mat('wood', { color: '#A8683C', repeat: [3, 3], rough: 0.35 }), 0.01); add(fl, 0, -0.05, 0); const wall = box(8, 4.4, 0.15, mat('plaster', { color: '#4E7F8E', repeat: [3, 2] }), 0.01); add(wall, 0, 2.2, -2.2)
+  const w = add(new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.6), glow('#8FC2FF', 1.4)), 0.95, 2.2, -2.11); for (const x of [-0.65, 0, 0.65]) add(box(0.08, 1.7, 0.1, mat('wood', { color: '#F2E2C6' })), 0.95 + x, 2.2, -2.08)
+  add(box(1.9, 0.55, 0.9, mat('fabric', { color: '#D8573E', repeat: [3, 1] }), 0.16), -0.9, 0.3, -1.5); add(box(1.9, 0.8, 0.3, mat('fabric', { color: '#C44A34', repeat: [3, 1] }), 0.14), -0.9, 0.85, -1.9); add(box(1.6, 0.03, 1.3, mat('fabric', { color: '#F0C75E', repeat: [3, 2] }), 0.01), 0.1, 0.02, 0)
+  const s = shaft('#8FC2FF', 0.5, 1.3, 3.4, 0.25); s.rotation.x = -0.7; add(s, 0.95, 3, -1.9); add(dust(140, [4, 3, 4], 0.03))
+  const pl = new THREE.PointLight('#FFC074', 9, 7, 1.8); add(pl, -1.7, 1.9, -0.9); add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), glow('#FFD9A0', 3)), -1.75, 1.75, -1.4)
+}
+window.render = (t) => {
+  ticks.forEach((o) => o.tick(t)); ann.mesh.visible = part === 'street'; ghost.mesh.visible = part === 'room'
+  if (part === 'street') { camera.fov = 36; camera.position.set(0.25 - t * 0.06, 1.25, 5.2); camera.lookAt(0, 1.5, 0); bob.mesh.position.set(-0.42, 0, 0); ann.mesh.position.set(0.62, 0, -0.35)
+    bob.update(t, camera, { pose: 'stand', to: 'point', k: backOut(0.2, 0.45, t), mood: 'smug', turn: 0.5, look: [0.7, 0], light: L }); ann.update(t, camera, { pose: 'hips', mood: 'confused', turn: -0.5, look: [-0.7, 0], light: L }) }
+  else if (part === 'face') { camera.fov = 30; camera.position.set(0.5, 1.3, 2.5); camera.lookAt(0.02, 1.36, 0); bob.mesh.position.set(0, 0, 0); bob.update(t, camera, { pose: 'shock', mood: 'terrified', sweat: true, turn: 0.15, light: L }) }
+  else { camera.fov = 38; camera.position.set(-0.3, 1.15, 4.1); camera.lookAt(0.05, 1.3, -0.4); bob.mesh.position.set(-0.45, 0, 0); ghost.mesh.position.set(0.5, 0, -0.5); bob.update(t, camera, { pose: 'slump', mood: 'deadpan', turn: 0.4, look: [0.6, -0.1], light: { ...L, side: 1, rim: '#FFC58A' } }); ghost.update(t, camera, { pose: 'dance1', to: 'dance2', k: 0.5 + 0.5 * Math.sin(t * 8), mood: 'happy', light: { ...L, side: 1, rim: '#8FC2FF' } }) }
+  const f = bob.face(); key.position.set(f.x - 3, f.y + 3.4, f.z + 3.6); key.target.position.copy(f); back.position.set(f.x + 3, f.y + 2.5, f.z - 4); back.target.position.copy(f)
+  fx.render(t, f); return part }
+</script>

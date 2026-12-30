@@ -1,0 +1,104 @@
+[
+ {
+  "id": "l01_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "I rented out my shadow for ten dollars a day."
+ },
+ {
+  "id": "l02_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "Day one, he carried my crush's groceries."
+ },
+ {
+  "id": "l03_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "Easy money!"
+ },
+ {
+  "id": "l04_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "Day two, he got a job."
+ },
+ {
+  "id": "l05_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "Day three, he was the boss."
+ },
+ {
+  "id": "l06_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "I had cold noodles."
+ },
+ {
+  "id": "l07_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "In the dark."
+ },
+ {
+  "id": "l08_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "Day four, he took my crush to dinner."
+ },
+ {
+  "id": "l09_ANN",
+  "voice": "af_bella",
+  "speed": 1,
+  "text": "He's such a good listener!"
+ },
+ {
+  "id": "l10_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "He doesn't even have ears!"
+ },
+ {
+  "id": "l11_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "So I told him: come home!"
+ },
+ {
+  "id": "l12_SHADOW",
+  "voice": "bm_george",
+  "speed": 1.08,
+  "text": "Home? I bought your building."
+ },
+ {
+  "id": "l13_SHADOW",
+  "voice": "bm_george",
+  "speed": 1.08,
+  "text": "And rent is due."
+ },
+ {
+  "id": "l14_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "But he was nice. He gave me a job."
+ },
+ {
+  "id": "l15_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "Now, I'm his shadow."
+ },
+ {
+  "id": "l16_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "For nine dollars a day."
+ },
+ {
+  "id": "l17_HERO",
+  "voice": "am_puck",
+  "speed": 1.04,
+  "text": "And it's all because"
+ }
+]
