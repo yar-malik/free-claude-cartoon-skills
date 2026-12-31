@@ -1,0 +1,122 @@
+[
+ {
+  "id": "l01_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "What if Earth just, stopped?"
+ },
+ {
+  "id": "l02_GUS",
+  "voice": "am_michael",
+  "speed": 1,
+  "text": "Five more minutes!"
+ },
+ {
+  "id": "l03_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "The ground stops. Nothing else does."
+ },
+ {
+  "id": "l04_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "At the equator, everything flies off at about eleven hundred miles an hour."
+ },
+ {
+  "id": "l05_DOT",
+  "voice": "af_bella",
+  "speed": 1.1,
+  "text": "My coffee!"
+ },
+ {
+  "id": "l06_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "So does the sea."
+ },
+ {
+  "id": "l07_KID",
+  "voice": "am_puck",
+  "speed": 1.1,
+  "text": "That is not a puddle!"
+ },
+ {
+  "id": "l08_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "And at the poles?"
+ },
+ {
+  "id": "l09_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "Zero."
+ },
+ {
+  "id": "l10_PENG",
+  "voice": "bm_fable",
+  "speed": 1.15,
+  "text": "Did something happen?"
+ },
+ {
+  "id": "l11_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "The surface rips apart, and shards fly into space."
+ },
+ {
+  "id": "l12_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "Gus? Still asleep."
+ },
+ {
+  "id": "l13_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "Some of it hits the Moon."
+ },
+ {
+  "id": "l14_MOON",
+  "voice": "am_onyx",
+  "speed": 1,
+  "text": "What did I do?"
+ },
+ {
+  "id": "l15_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "The rest falls back, and the crust melts."
+ },
+ {
+  "id": "l16_GUS",
+  "voice": "am_michael",
+  "speed": 1,
+  "text": "Ooh. Toasty."
+ },
+ {
+  "id": "l17_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "But the pieces get some spin back."
+ },
+ {
+  "id": "l18_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "And spin means"
+ },
+ {
+  "id": "l19_NARR",
+  "voice": "bm_george",
+  "speed": 1.32,
+  "text": "morning."
+ },
+ {
+  "id": "l20_GUS",
+  "voice": "am_michael",
+  "speed": 1,
+  "text": "Five more minutes."
+ }
+]

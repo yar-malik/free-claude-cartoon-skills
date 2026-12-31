@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>what if starter</title>
+<!-- A working test page: ?part=face | street | fling | float | earth | ice | wave | cast. Look at each once, then write your own index.html + main.js. -->
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import { THREE, V3, cl, ss, mix } from './lib.js'
+import { toy, MOOD } from './toy.js'
+import * as W from './world.js'
+import { cinematic } from './cinematic.js'
+const part = new URLSearchParams(location.search).get('part') || window.PART || 'face'
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(1080, 1920); document.body.append(renderer.domElement)
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1080 / 1920, 0.05, 200); scene.environment = W.softEnv(renderer); scene.environmentIntensity = 0.42
+const L = W.light(scene), fx = cinematic(renderer, scene, camera, { width: 1080, height: 1920, bloom: 0.14 }), F = V3(), H = W.hud(); H.hide()
+const cam = (p, l, fov = 32, roll = 0) => { camera.position.set(...p); camera.up.set(Math.sin(roll), Math.cos(roll), 0); camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(...l); camera.updateMatrixWorld() }
+const hero = () => { const P = toy({ skin: 0xffc79c, hood: 0xffb21e, pants: 0x35407a, hair: 'spikes', hairColor: 0x5a3528 }); scene.add(P.root); return P }
+let draw
+if (['face', 'street', 'fling', 'float'].includes(part)) {
+  scene.add(W.sky()); const C = W.clouds(8); scene.add(C); const T = W.town(); scene.add(T.group); const P = hero(), S = W.streaks(80), D = W.debris(70); scene.add(S, D)
+  draw = (t) => { C.set(t); S.set(t, 0, F); D.set(t, 0, F); const s = t - 0.6
+    if (part === 'face') { P.pose({ ...MOOD.bored, look: [0.3, 0], head: [0, 0.2, 0.05], t }); cam([0.7, 1.5, 3.1], [0, 1.18, 0]) }
+    else if (part === 'float') { W.float(T.loose, s); P.pose({ ...MOOD.shock, y: 0, L: { p: [0.5, 1.1, 0.2] }, R: { p: [-0.5, 1.1, 0.2] }, t }); P.root.position.y = ss(0, 2, s) * 0.7; P.root.rotation.z = 0.25 * ss(0, 2, s); cam([0.9, 1.7, 5.6], [0, 1.9, -1]) }
+    else { W.fling(T.loose, part === 'fling' ? s : 0); const k = part === 'fling' ? ss(0, 0.2, s) : 0; if (k) { P.pose(P.fly(t)); P.root.position.set(-0.6 + 1.2 * s, 1.1 * k, 0); P.root.rotation.z = -1.1 * k; H.set('YOU ARE FLYING AT', '1,100 MPH') } else P.pose({ ...MOOD.happy, L: { p: [0.5, 1.2, 0.2] }, t }); S.set(t, k, F); D.set(t, k, F); cam([1.0, 1.9, 6.6], [0, 1.7, -1], 34, 0.06 * k) }
+    scene.updateMatrixWorld(true); P.facePos(F); L.aim(camera, F, { side: 1 }); fx.setAperture(part === 'face' ? 0.09 : 0.14) }
+} else if (part === 'earth') { scene.add(W.sky({ top: 0x0a0f3a, bottom: 0x1c1f66, stars: true, glow: 0x5a4bff })); const E = W.earth({ r: 1 }), m = W.moon({ r: 0.27 }); scene.add(E.root, m.root); m.root.position.set(0.95, 1.55, -0.6); draw = (t) => { E.spin(t * 0.8); E.face.set({ ...MOOD.shock, look: [0.4, 0.5] }); m.face.set({ ...MOOD.bored, look: [-0.8, -0.6] }); cam([0.3, 0.4, 5.2], [0, 0.15, 0], 34); F.set(0, 0, 1); L.aim(camera, F, { side: -1, key: 130, size: 1.2, sun: 1.2, fill: 0.35, rim: 5, rimColor: 0x9a7bff }); fx.setAperture(0.05) } }
+else if (part === 'ice') { scene.add(W.sky({ top: 0x2f6fd8, bottom: 0xffd9c0, sun: [-0.6, 0.12, -1], glow: 0xffb070 })); const G = W.ice(), p = W.penguin(), c = W.chair(); scene.add(G, p, c); draw = (t) => { G.snow(t); p.position.set(0, 0.42, 0.05); p.pose({ ...MOOD.bored, look: [0.5, 0.1], flap: [0.2, 0.9], reach: [0, 0.7] }); cam([0.7, 1.05, 3.1], [0, 0.88, 0]); F.set(0, 1.1, 0.35); L.aim(camera, F, { side: -1, keyColor: 0xffc890 }); fx.setAperture(0.1) } }
+else if (part === 'wave') { scene.add(W.sky({ top: 0x2a66c8, bottom: 0xffe0b8 })); const T = W.town(), w = W.wave(), P = hero(); scene.add(T.group, w); draw = (t) => { w.set(t, 1); w.position.set(-4.5 + t, 0, -5); w.rotation.y = -0.5; P.pose({ ...MOOD.panic, look: [-1, 0.3], t }); P.root.position.set(1.0, 0, 0.6); cam([1.9, 0.9, 5.6], [0.2, 2.1, -1], 36); scene.updateMatrixWorld(true); P.facePos(F); L.aim(camera, F, { side: 1 }); fx.setAperture(0.12) } }
+else { scene.add(W.sky()); const T = W.town(); scene.add(T.group); const ps = [toy({ hair: 'bob', hairColor: 0xb8432f, hood: 0x2fb5a8, skin: 0xffd2b0 }), toy({ hair: 'bun', hairColor: 0xd9d6e6, hood: 0x9a6bff, glasses: 0xff4a6a, skin: 0xe8a878 }), toy({ hair: 'cap', hairColor: 0x2a1f24, hood: 0xff5a4a, skin: 0x9a6242 }), toy({ hair: 'tuft', hairColor: 0x3a2a6a, hood: 0x3f7bff, skin: 0xfff0e0 })], lv = W.lever({ text: 'EARTH' }), cw = W.cow(); scene.add(lv, cw); ps.forEach((p, i) => { scene.add(p.root); p.root.position.set([-0.62, 0.62, -0.62, 0.62][i], i < 2 ? 0 : 0, i < 2 ? 0 : -1.4); if (i > 1) p.root.position.y = 1.0 }); draw = (t) => { const m = [MOOD.happy, MOOD.angry, MOOD.smug, MOOD.sad]; ps.forEach((p, i) => p.pose({ ...m[i], t })); lv.position.set(-0.6, 0, 1.4); lv.set(0.2); cw.position.set(0.75, 0, 1.1); cw.rotation.y = -0.5; cw.scale.setScalar(0.7); cam([0.4, 1.9, 7.4], [0, 1.35, 0]); F.set(0, 1.4, 0.5); L.aim(camera, F); fx.setAperture(0.06) } }
+window.render = (t) => { draw(t); scene.updateMatrixWorld(true); fx.render(t, F); return part }
+</script>

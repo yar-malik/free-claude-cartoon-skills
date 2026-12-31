@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "kokoro-js": "^1.2.1",
+    "playwright": "^1.66.1",
+    "three": "^0.170.0"
+  }
+}
