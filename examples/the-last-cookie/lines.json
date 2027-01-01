@@ -1,0 +1,80 @@
+[
+ {
+  "id": "l01_NARR",
+  "voice": "am_onyx",
+  "speed": 1.2,
+  "text": "In this village, you never take"
+ },
+ {
+  "id": "l02_NARR",
+  "voice": "am_onyx",
+  "speed": 1.2,
+  "text": "the last cookie, from Grandma Dot."
+ },
+ {
+  "id": "l03_NARR",
+  "voice": "am_onyx",
+  "speed": 1.2,
+  "text": "Today, a huge, shiny knight did."
+ },
+ {
+  "id": "l04_KNIGHT",
+  "voice": "bm_george",
+  "speed": 1.34,
+  "text": "I am Sir Clank a lot!"
+ },
+ {
+  "id": "l05_KNIGHT",
+  "voice": "bm_george",
+  "speed": 1.34,
+  "text": "And that is my cookie!"
+ },
+ {
+  "id": "l06_FARMER",
+  "voice": "am_puck",
+  "speed": 1.08,
+  "text": "Sir, no! Not the last one!"
+ },
+ {
+  "id": "l07_KNIGHT",
+  "voice": "bm_george",
+  "speed": 1.34,
+  "text": "Rules are for small people!"
+ },
+ {
+  "id": "l08_DOT",
+  "voice": "bf_emma",
+  "speed": 0.85,
+  "text": "Oh, dear."
+ },
+ {
+  "id": "l09_KNIGHT",
+  "voice": "bm_george",
+  "speed": 1.34,
+  "text": "It was one cookie!"
+ },
+ {
+  "id": "l10_DOT",
+  "voice": "bf_emma",
+  "speed": 0.85,
+  "text": "Boop."
+ },
+ {
+  "id": "l11_NARR",
+  "voice": "am_onyx",
+  "speed": 1.2,
+  "text": "Now he bakes for Grandma."
+ },
+ {
+  "id": "l12_NARR",
+  "voice": "am_onyx",
+  "speed": 1.2,
+  "text": "Just like everybody else."
+ },
+ {
+  "id": "l13_DOT",
+  "voice": "bf_emma",
+  "speed": 0.85,
+  "text": "Cookie?"
+ }
+]
