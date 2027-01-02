@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>comic story starter</title>
+<!-- A working test page: ?part=face | kitchen | mountain | street | hit | cast. Look at each once, then write your own index.html + main.js. -->
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import { THREE, V3, cl, ss, mix, eo } from './lib.js'
+import { toy, MOOD } from './toon.js'
+import * as W from './world.js'
+import * as K from './comic.js'
+import { cinematic } from './cinematic.js'
+const part = new URLSearchParams(location.search).get('part') || window.PART || 'face'
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(1080, 1920); document.body.append(renderer.domElement)
+renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1080 / 1920, 0.1, 200), L = W.light(scene), F = V3(), O = K.overlay()
+const fx = cinematic(renderer, scene, camera, { width: 1080, height: 1920, bloom: 0.08, grain: 0.01, vignette: 0.22 })
+const cam = (p, l, fov = 32, roll = 0) => { camera.position.set(...p); camera.up.set(Math.sin(roll), Math.cos(roll), 0); camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(...l); camera.updateMatrixWorld() }
+const hero = (o) => { const P = toy({ skin: 0xffd23f, hood: 0xe8362f, pants: 0x24326e, hair: 'spikes', hairColor: 0x2b1b3a, ...o }); scene.add(P.root); return P }
+let draw
+if (part === 'face') { const S = K.burstSky({ a: 0xe8362f, b: 0xff8a1f }), P = hero(); scene.add(S); draw = (t) => { S.set(t); P.pose({ ...MOOD.smug, look: [0.35, 0.05], head: [0.02, 0.16, 0.07], buff: 0.8, t }); cam([0.7, 1.2, 2.9], [0.02, 1.2, 0]); F.set(0, 1.35, 0.4); L.aim(camera, F, { side: 1 }); O.lines(t, { x: 0.5, y: 0.45, k: 0.8 }); fx.setAperture(0.001) } }
+else if (part === 'kitchen') { const R = K.kitchen(), P = hero(), J = K.jar(); scene.add(R.group, J); J.position.set(0, R.top, 0.35); P.root.position.set(0, 0, -0.55); draw = (t) => { P.pose({ ...MOOD.angry, open: 0.5, smile: -0.8, look: [0, -0.6], head: [0.15, 0, 0.05 * Math.sin(t * 40)], L: { p: [0.14, 0.98, 0.62] }, R: { p: [-0.14, 0.98, 0.62] }, t }); P.root.position.y = 0.28; cam([0.9, 1.75, 3.9], [0, 1.38, 0], 34); F.set(0, 1.5, 0); L.aim(camera, F, { side: -1, size: 5 }); fx.setAperture(0.02) } }
+else if (part === 'mountain' || part === 'hit') { scene.add(W.sky({ top: 0x2f5be8, bottom: 0xffc98a, glow: 0xffe08a })); const M = K.mountain(), P = hero(), Q = K.weight('1000 KG', { s: 1.1 }), D = K.puffs(), R = K.rocks(), X = K.cracks(); X.position.y = 0.03; scene.add(M.group, Q, D, R, X); X.position.x = Q.position.x = 0.75; draw = (t) => { M.petals(t); const s = part === 'hit' ? t - 0.5 : -1, d = s < 0 && part === 'hit' ? 3 * (s / 0.5) ** 2 : 0; Q.position.y = d; P.root.position.set(-0.5, 0, 0); P.pose({ ...(s > 0 ? MOOD.shock : MOOD.fierce), look: [0.8, 0.1], buff: 0.4, t }); D.set(s, V3(0.75, 0, 0)); R.set(s, V3(0.75, 0, 0), 0.8); X.set(s * 6); const h = K.hit(t, 0.5, 1); cam([1.0 + h[0], 1.1 + h[1], 7.2], [0.15, 1.5, 0], 34, h[2]); F.set(0, 1.2, 0.3); L.aim(camera, F, { side: 1, sunColor: 0xffe0b0 }); fx.setAperture(0.015); if (s > 0) { O.word('BOOM!', 0.62, 0.2, s, {}); O.lines(t, { x: 0.6, y: 0.6, k: 1 - s, inner: 0.8 }) } else O.time('YEAR 3', t, 2) } }
+else { scene.add(W.sky()); const C = W.clouds(8); scene.add(C); const T = W.town(); scene.add(T.group); const ps = part === 'cast' ? [hero({ hair: 'bob', hairColor: 0xe8553f, hood: 0x2fb5a8, skin: 0xffcfa0 }), hero({ hair: 'bun', hairColor: 0xe6e2f4, hood: 0x8a5cff, glasses: 0xe8362f, skin: 0xd99a66 }), hero({ hair: 'cap', cap: 0x2f6bff, hairColor: 0x2a1f24, hood: 0xffb21e, skin: 0x8a5638 })] : [hero()]; draw = (t) => { C.set(t); ps.forEach((p, i) => { p.root.position.set((i - (ps.length - 1) / 2) * 0.95, 0, i % 2 ? -0.6 : 0); p.pose({ ...[MOOD.happy, MOOD.smug, MOOD.panic][i], t, buff: part === 'cast' ? 0 : 1 }) }); cam([0.8, 1.5, ps.length > 1 ? 7 : 5.2], [0, 1.35, -0.5], 34); F.set(0, 1.2, 0.3); L.aim(camera, F, { side: 1 }); fx.setAperture(0.015) } }
+window.render = (t) => { O.clear(); draw(t); scene.updateMatrixWorld(true); fx.render(t, F); return part }
+</script>

@@ -1,0 +1,92 @@
+[
+ {
+  "id": "l01_PIP",
+  "voice": "am_michael",
+  "speed": 1.12,
+  "text": "This jar has beaten me!"
+ },
+ {
+  "id": "l02_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "One boy. One jar. Zero pickles."
+ },
+ {
+  "id": "l03_PIP",
+  "voice": "am_michael",
+  "speed": 1.12,
+  "text": "Then I will train!"
+ },
+ {
+  "id": "l04_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "Day one. He could not lift ten kilos."
+ },
+ {
+  "id": "l05_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "Day one hundred. A hundred kilos, before breakfast."
+ },
+ {
+  "id": "l06_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "Year five. A thousand kilos. One finger."
+ },
+ {
+  "id": "l07_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "Then he punched a mountain."
+ },
+ {
+  "id": "l08_ROCK",
+  "voice": "bm_george",
+  "speed": 1,
+  "text": "Sorry!"
+ },
+ {
+  "id": "l09_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "Ten years later, he came home."
+ },
+ {
+  "id": "l10_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "The jar had not moved."
+ },
+ {
+  "id": "l11_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "He gave it everything."
+ },
+ {
+  "id": "l12_SIS",
+  "voice": "af_bella",
+  "speed": 1,
+  "text": "Other way."
+ },
+ {
+  "id": "l13_OLD",
+  "voice": "am_onyx",
+  "speed": 1.1,
+  "text": "What?"
+ },
+ {
+  "id": "l14_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "Ten years of muscle. And now his hand didn't fit."
+ },
+ {
+  "id": "l15_NARR",
+  "voice": "am_puck",
+  "speed": 1.16,
+  "text": "So he looked at the jar, and said,"
+ }
+]
